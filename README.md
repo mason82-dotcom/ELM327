@@ -131,7 +131,8 @@ Gesperrt bleiben Fehlerlöschen, Sitzungswechsel, Security Access, Stellglieder,
           :app:assembleDebug :dashboard:assembleDebug
 ```
 
-- GitHub Actions führt genau diesen Umfang aus und lädt bei jedem Push auf `main` die beiden Debug-APKs hoch
+- GitHub Actions: bei Pull Requests Tests, Lint und Kompilieren der UI-Tests, **ohne APKs**. Erst bei jedem Push auf
+  `main` (also nach dem Merge) und bei manuellem Start baut die CI die beiden Debug-APKs und lädt sie hoch
   (`Mercedes_OBD2_Monitor_v<Version>-debug`, `OBD_Dashboard_v<Version>-debug`, Version aus `build.gradle`).
 
 **Signieren (Updates ohne Deinstallation):** Die verteilten Debug-APKs tragen denselben Schlüssel, sobald er bereitliegt – sonst
