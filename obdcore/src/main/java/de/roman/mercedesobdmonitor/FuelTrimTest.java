@@ -8,6 +8,35 @@ import java.util.Map;
  * values already read by the normal Mode-01 polling loop.
  */
 public final class FuelTrimTest {
+    /** Knopf im Ruhezustand und Statuszeile ohne laufenden Test. */
+    public static final String BUTTON = "Fuel-Trim-Test";
+    public static final String READY = "Fuel-Trim-Test: bereit";
+
+    /**
+     * Statuszeile nach einem Takt der passiven Auswertung; {@code button} ist null, wenn der Knopf bleibt, wie er ist
+     * (aus ObdSession herausgelöst, Refactoring 01.12.2026).
+     */
+    public static final class Display {
+        public final String button;
+        public final String status;
+
+        Display(String button, String status) {
+            this.button = button;
+            this.status = status;
+        }
+    }
+
+    /**
+     * @param koeo     Zündung an, Motor aus: STFT/Soll-Lambda nicht bewerten
+     * @param showTest Test läuft oder ist gerade fertig/abgebrochen
+     */
+    public static Display display(boolean koeo, boolean showTest, Update u) {
+        if (u.completed && u.report != null) return new Display(BUTTON, "Fuel-Trim-Test: abgeschlossen");
+        if (u.failed) return new Display(BUTTON, "Fuel-Trim-Test: " + u.status);
+        if (koeo) return new Display(null, "Fuel-Trim-Test: Motor aus · STFT/Soll-Lambda derzeit nicht bewerten");
+        return new Display(null, showTest ? "Fuel-Trim-Test: " + u.status : READY);
+    }
+
     public enum Stage {
         IDLE, WAIT_IDLE, COLLECT_IDLE, WAIT_2500, COLLECT_2500, DONE, FAILED
     }

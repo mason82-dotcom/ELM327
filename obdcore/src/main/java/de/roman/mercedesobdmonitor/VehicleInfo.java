@@ -142,8 +142,14 @@ public final class VehicleInfo {
                 if (msg.startsWith(marker) && msg.length() >= marker.length() + 2) msgs.add(msg);
             }
             // Protokoll unbekannt: lauter 7-Byte-Zeilen „49 xx NN d1–d4“ sind Legacy-Frames.
+            // Gleiche Folgenummer zweimal (z. B. zwei CAN-Steuergeräte mit NODI 01) heißt: keine Frames eines Legacy-
+            // Steuergeräts – sonst überschrieb die zweite Antwort die erste (CVN verloren, Review 01.12.2026).
             boolean legacyShape = !msgs.isEmpty();
-            for (String m : msgs) legacyShape &= m.length() == marker.length() + 2 + 8;
+            java.util.Set<String> seqs = new java.util.HashSet<>();
+            for (String m : msgs) {
+                legacyShape &= m.length() == marker.length() + 2 + 8
+                        && seqs.add(m.substring(marker.length(), marker.length() + 2));
+            }
             if (Boolean.TRUE.equals(isCan) || !legacyShape) {
                 for (String msg : msgs) {
                     byte[] p = hex(msg.substring(marker.length() + 2));

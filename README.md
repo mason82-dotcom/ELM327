@@ -149,6 +149,6 @@ lehnt Android ein Update ab, und die App muss mit ihren Daten deinstalliert werd
 
 | Modul | Inhalt |
 |---|---|
-| `:obdcore` | ELM327-Client, Freigabeliste, Parser, Diagnoseabläufe (`DiagnosticJobs`), Analysen, CSV-Log, Vordergrunddienst – mit allen Unit-Tests |
+| `:obdcore` | ELM327-Client, Freigabeliste, Parser, Diagnoseabläufe (`DiagnosticJobs`), Warnungen (`WarningController`), Prüfplan (`TestPlanStore`), Analysen, CSV-Log, Vordergrunddienst – mit allen Unit-Tests; `SimulatorIntegrationTest` optional gegen den ELM327-Simulator |
 | `:app` | Mercedes OBD2 Monitor |
 | `:dashboard` | OBD Dashboard (nach dem Vorbild des OpenNextion-ELM327-Displays) |

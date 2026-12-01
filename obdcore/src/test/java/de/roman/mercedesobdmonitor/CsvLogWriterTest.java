@@ -71,19 +71,29 @@ public class CsvLogWriterTest {
         assertEquals(CsvLogWriter.HEADER.length() + 1 + "äöü\n".getBytes(StandardCharsets.UTF_8).length, s.bytes);
     }
 
-    @Test public void limitStopsRecordingUntilNewLog() throws IOException {
+    @Test public void limitContinuesInNewFile() throws IOException {
         int header = CsvLogWriter.HEADER.length() + 1;
-        CsvLogWriter w = writer(tmp.newFolder(), header + 4, 20);
+        File dir = tmp.newFolder();
+        CsvLogWriter w = writer(dir, header + 4, 20);
         assertEquals(CsvLogWriter.Result.STARTED, w.append("abc", WALL, 0));   // 4 Byte: passt genau
-        assertEquals(CsvLogWriter.Result.LIMIT_REACHED, w.append("x", WALL, 1));
-        assertEquals(CsvLogWriter.Result.STOPPED, w.append("y", WALL, 2));
         File full = w.currentFile();
+        // Review 01.12.2026: nicht mehr anhalten – die Zeile steht schon in der nächsten Datei
+        assertEquals(CsvLogWriter.Result.LIMIT_REACHED, w.append("x", WALL, 1));
+        File next = w.currentFile();
+        assertNotEquals(full, next);
+        assertEquals(CsvLogWriter.Result.WRITTEN, w.append("y", WALL, 2));
+        w.flush();
         assertEquals(Arrays.asList(CsvLogWriter.HEADER, "abc"), lines(full));
-        assertNotNull(w.flush()); // Export der vollen Datei bleibt möglich
+        assertEquals(Arrays.asList(CsvLogWriter.HEADER, "x", "y"), lines(next));
+    }
 
-        w.close();
-        assertEquals(CsvLogWriter.Result.STARTED, w.append("neu", WALL + 1000, 3));
-        assertNotEquals(full, w.currentFile());
+    @Test public void oversizedRowInEmptyFileIsWrittenNotLooped() throws IOException {
+        int header = CsvLogWriter.HEADER.length() + 1;
+        CsvLogWriter w = writer(tmp.newFolder(), header + 2, 20);
+        assertEquals(CsvLogWriter.Result.STARTED, w.append("zu lang", WALL, 0));
+        File first = w.currentFile();
+        assertEquals(CsvLogWriter.Result.LIMIT_REACHED, w.append("a", WALL, 1));
+        assertNotEquals(first, w.currentFile());
     }
 
     @Test public void newLogKeepsOldFileAndAvoidsNameClash() throws IOException {
@@ -144,6 +154,22 @@ public class CsvLogWriterTest {
         assertNotNull(w.lastError());
         assertEquals(CsvLogWriter.Result.STOPPED, w.append("b", WALL, 1));
         assertNull(w.currentFile());
+        // nach der Wartezeit ein neuer Versuch (Ordner weiter unbrauchbar → wieder FAILED, dann Pause)
+        assertEquals(CsvLogWriter.Result.FAILED, w.append("c", WALL, CsvLogWriter.RETRY_MS));
+        assertEquals(CsvLogWriter.Result.STOPPED, w.append("d", WALL, CsvLogWriter.RETRY_MS + 1));
+    }
+
+    @Test public void retriesWithNewFileAfterError() throws IOException {
+        File dir = tmp.newFolder();
+        File blocked = new File(dir, "logs");
+        assertTrue(blocked.createNewFile());               // Datei statt Ordner → Fehler
+        CsvLogWriter w = writer(blocked, 1_000_000, 20);
+        assertEquals(CsvLogWriter.Result.FAILED, w.append("a", WALL, 0));
+        assertTrue(blocked.delete());                      // Speicher wieder frei
+        assertEquals(CsvLogWriter.Result.STOPPED, w.append("b", WALL, CsvLogWriter.RETRY_MS - 1));
+        assertEquals(CsvLogWriter.Result.STARTED, w.append("c", WALL, CsvLogWriter.RETRY_MS));
+        w.flush();
+        assertEquals(Arrays.asList(CsvLogWriter.HEADER, "c"), lines(w.currentFile()));
     }
 
     @Test public void noDirectoryFails() {

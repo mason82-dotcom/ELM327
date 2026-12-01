@@ -57,48 +57,6 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     private static final int REQ_NET = 41;
     private static final int TREND_POINTS = 240;
 
-    private enum Page { LIVE, GRAPH, DTC, INFO, VALUES, MODE06, INSPECTION, TRIM, DTC_DETAILS, ANALYSIS, TRIPS, PLAN }
-
-    /** Reiter, unter dem eine Unterseite hervorgehoben wird. */
-    private static Page tabOf(Page p) {
-        switch (p) {
-            case VALUES: case MODE06: case TRIM: case ANALYSIS: case TRIPS: return Page.LIVE;
-            case INSPECTION: case DTC_DETAILS: return Page.DTC;
-            case PLAN: return Page.INFO;
-            default: return p;
-        }
-    }
-
-    /** Übergeordnete Seite (wie der ZURÜCK-Knopf), null für die Reiter selbst. */
-    private static Page parentOf(Page p) {
-        switch (p) {
-            case VALUES: return Page.LIVE;
-            case MODE06: case TRIM: case ANALYSIS: case TRIPS: return Page.VALUES;
-            case INSPECTION: case DTC_DETAILS: return Page.DTC;
-            case PLAN: return Page.INFO;
-            default: return null;
-        }
-    }
-
-    private static final class TrendSpec {
-        final int pid; final String label; final String unit; final double min; final double max;
-        TrendSpec(int pid, String label, String unit, double min, double max) {
-            this.pid = pid; this.label = label; this.unit = unit; this.min = min; this.max = max;
-        }
-    }
-
-    private static final TrendSpec[] TRENDS = {
-            // Same ranges as the gauges (GaugeScale is the single source).
-            new TrendSpec(0x0C, "Drehzahl", "U/min", GaugeScale.RPM.min, GaugeScale.RPM.max),
-            new TrendSpec(0x0D, "Tempo", "km/h", GaugeScale.SPEED.min, GaugeScale.SPEED.max),
-            new TrendSpec(0x05, "Kühlmittel", "°C", GaugeScale.COOLANT.min, GaugeScale.COOLANT.max),
-            new TrendSpec(0x04, "Last", "%", 0, 100),
-            new TrendSpec(0x06, "STFT B1", "%", -25, 25),
-            new TrendSpec(0x08, "STFT B2", "%", -25, 25),
-            new TrendSpec(0x07, "LTFT B1", "%", -25, 25),
-            new TrendSpec(0x09, "LTFT B2", "%", -25, 25),
-    };
-
     private final ObdSession session = ObdSession.get();
     private final VehicleProfile profile = VehicleProfile.ACTIVE;
     private double lastRpm = Double.NaN, lastSpeed = Double.NaN;
@@ -141,7 +99,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        for (TrendSpec t : TRENDS) trends.put(t.pid, new TrendBuffer(TREND_POINTS));
+        for (TrendSpec t : TrendSpec.ALL) trends.put(t.pid, new TrendBuffer(TREND_POINTS));
         controller = new AnalysisController(this, PREFS, 500);
         if (savedInstanceState != null) {
             try { page = Page.valueOf(savedInstanceState.getString("page", "LIVE")); } catch (IllegalArgumentException ignored) { }
@@ -382,7 +340,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         page.addView(trendTitle);
         android.widget.HorizontalScrollView chooserScroll = new android.widget.HorizontalScrollView(this);
         LinearLayout chooser = row();
-        for (TrendSpec t : TRENDS) {
+        for (TrendSpec t : TrendSpec.ALL) {
             Button b = button(t.label, v -> { trendPid = t.pid; showTrend(); });
             trendButtons.put(t.pid, b);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(48));
@@ -572,19 +530,19 @@ public final class DashboardActivity extends Activity implements ObdSession.List
 
     /** Logs im Hintergrund nachlesen; die Seite zeigt solange den gespeicherten Stand. */
     private void refreshTrips() {
-        controller.refreshTripsInto(tripsText, this);
+        controller.refreshTripsInto(() -> tripsText, this);
     }
 
 
     /**
-     * Unterseite mit Zurück-Kopf (Ziel {@link #parentOf}), Hinweiszeilen, festen Statuszeilen, Scrollinhalt und Aktionsknöpfen. Hochformat: Knöpfe als Zeile unten
+     * Unterseite mit Zurück-Kopf (Ziel {@link Page#parent}), Hinweiszeilen, festen Statuszeilen, Scrollinhalt und Aktionsknöpfen. Hochformat: Knöpfe als Zeile unten
      * (zweizeilig statt abgeschnitten). Querformat (Halterung): Knöpfe als Spalte rechts und Hinweiszeilen im
      * Scrollbereich – sonst blieben dort nur 2–3 Zeilen Inhalt sichtbar (Emulator-Prüfung 19.11.2026).
      */
     private View subPage(String title, Page self, View[] headerLines, View[] fixedLines, View content, Button... actions) {
         boolean land = landscape();
         LinearLayout main = column();
-        main.addView(backRow(title, parentOf(self)));   // ZURÜCK-Knopf und Zurück-Geste haben dasselbe Ziel
+        main.addView(backRow(title, self.parent()));   // ZURÜCK-Knopf und Zurück-Geste haben dasselbe Ziel
         // Live-Status (z. B. Fuel-Trim-Test) bleibt immer sichtbar; nur statische Hinweise scrollen im Querformat mit
         View scrolled = content;
         if (land && headerLines.length > 0) {
@@ -728,7 +686,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (p == Page.TRIPS && entering) refreshTrips();
         if (p == Page.PLAN && entering) refreshPlan();
         for (Map.Entry<Page, View> e : pages.entrySet()) e.getValue().setVisibility(e.getKey() == p ? View.VISIBLE : View.GONE);
-        Page tab = tabOf(p);
+        Page tab = p.tab();
         for (Map.Entry<Page, Button> e : tabs.entrySet()) {
             boolean sel = e.getKey() == tab;
             e.getValue().setBackground(buttonBackground(sel ? Palette.BUTTON : Palette.TAB, sel));
@@ -748,10 +706,10 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     private void updateBackHandling() {
         if (Build.VERSION.SDK_INT < 33) return;
         android.window.OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
-        boolean sub = parentOf(page) != null;
+        boolean sub = page.parent() != null;
         if (sub && backCallback == null) {
             android.window.OnBackInvokedCallback cb = () -> {
-                Page parent = parentOf(page);
+                Page parent = page.parent();
                 if (parent != null) show(parent);
             };
             dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
@@ -765,7 +723,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     @Override
     public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
         // Android 8–12 (vor OnBackInvokedCallback): Zurück-Taste auf einer Unterseite
-        Page parent = parentOf(page);
+        Page parent = page.parent();
         if (Build.VERSION.SDK_INT < 33 && keyCode == android.view.KeyEvent.KEYCODE_BACK && event.getRepeatCount() == 0
                 && parent != null) {
             show(parent);
@@ -775,8 +733,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     }
 
     private void showTrend() {
-        TrendSpec spec = TRENDS[0];
-        for (TrendSpec t : TRENDS) if (t.pid == trendPid) spec = t;
+        TrendSpec spec = TrendSpec.of(trendPid);
         if (trendTitle != null) trendTitle.setText(spec.label.toUpperCase(java.util.Locale.GERMANY) + "  ·  letzte " + TREND_POINTS + " Werte");
         if (trendView != null) trendView.show(trends.get(spec.pid), spec.min, spec.max, spec.unit);
         for (Map.Entry<Integer, Button> e : trendButtons.entrySet()) {
@@ -923,7 +880,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         updateWifiHint(s.status);
         linkState.setText(s.status);
         stats.setText(s.stats.isEmpty() ? "Keine Diagnosedaten" : s.stats);
-        console.setText(tail(s.console(), 60));
+        console.setText(TextLines.tail(s.console(), 60));
         for (ObdPid pid : ObdPid.defaultPids()) {
             String text = s.pidTexts.get(pid.pid);
             onPidValue(pid.pid, text == null ? ObdSession.INVALID_TEXT : text);
@@ -964,7 +921,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
 
     @Override
     public void onConsole(String text) {
-        console.setText(tail(text, 60));
+        console.setText(TextLines.tail(text, 60));
     }
 
     @Override
@@ -997,11 +954,20 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         tile.setTextColor(color);
     }
 
-    /** After a rebuild: show the last valid sample of this UI on the new gauge (not a new trend point). */
+    /**
+     * Nach Neuaufbau oder Rückkehr (onStart): den aktuellen frischen Wert der Sitzung zeigen, nicht einen neuen
+     * Verlaufspunkt. Die Analyse-Stichproben sind nach onStop geleert; ohne frischen Wert wird der Zeiger geleert,
+     * damit nie der Wert von vor dem Ausschalten des Bildschirms stehen bleibt (Review 01.12.2026).
+     */
     private void restoreGauge(int pid) {
-        Double v = controller.analysis.sample(pid);
+        Double v = session.latestValue(pid);
+        if (pid == 0x0C) lastRpm = v == null ? Double.NaN : v;
+        if (pid == 0x0D) lastSpeed = v == null ? Double.NaN : v;
+        if (pid == 0x0C || pid == 0x0D) updateIdle();
         GaugeView g = gauges.get(pid);
-        if (v != null && g != null) g.setValue(v);
+        if (g == null) return;
+        if (v != null) g.setValue(v);
+        else g.setInvalid();
     }
 
     @Override
@@ -1124,38 +1090,16 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     }
 
     private void handle(ResultRouter.Target target, String title, String message) {
-        String text = title + "\n\n" + message;
-        switch (target) {
-            case DTC_DETAILS:
-                results.put(target, text);
-                dtcSummary = firstLines(message, 6);
+        if (target.stored()) {
+            results.put(target, target.storedText(title, message));
+            if (target == ResultRouter.Target.DTC_DETAILS) {
+                dtcSummary = TextLines.firstLines(message, 6);
                 dtcState.setText(dtcSummary);
-                refreshResults();
-                show(Page.DTC_DETAILS);
-                break;
-            case MODE06: case MONITOR_TESTS: case INSPECTION:
-                results.put(target, text);
-                refreshResults();
-                show(target == ResultRouter.Target.INSPECTION ? Page.INSPECTION : Page.MODE06);
-                break;
-            case STARTER:
-                results.put(target, message);
-                refreshResults();
-                show(Page.TRIM);
-                break;
-            case PROFILE: case ATF: case CAN_MONITOR: case KWP:
-                results.put(target, message);
-                refreshResults();
-                show(Page.ANALYSIS);
-                break;
-            case TRIM:
-                results.put(target, text);
-                refreshResults();
-                dialog(title, message); // Anleitung verlangt eine Handlung (z. B. Drehzahl anheben)
-                break;
-            default:
-                dialog(title, message);
+            }
+            refreshResults();
         }
+        if (target.page() != null) show(target.page());
+        if (target.dialog()) dialog(title, message);
     }
 
     @Override
@@ -1199,21 +1143,6 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     }
 
     // ------------------------------------------------------------------ Bausteine
-
-    private static String tail(String text, int lines) {
-        String[] all = text.split("\n");
-        StringBuilder b = new StringBuilder();
-        for (int i = Math.max(0, all.length - lines); i < all.length; i++) b.append(all[i]).append('\n');
-        return b.toString();
-    }
-
-    private static String firstLines(String text, int lines) {
-        String[] all = text.split("\n");
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < Math.min(lines, all.length); i++) b.append(all[i]).append('\n');
-        if (all.length > lines) b.append("… vollständig unter DETAILS");
-        return b.toString().trim();
-    }
 
     private LinearLayout row() {
         LinearLayout l = new LinearLayout(this);

@@ -11,6 +11,11 @@ complete answers (everything up to the ELM327 prompt '>') before they reach the 
     atf    transmission 21 30 (ADR-001/008) → recorded answer of 21.11.2026 (D, gear 2→3) with ATF 125 °C
            (or atf=<°C>), as ISO-TP frames with or without CAN headers like the app's ATH setting; the emulator
            itself answers NO DATA
+    c350   Mode 01 → recorded answers of the C350 (log 19.11.2026, obdcore/src/test/resources), in recorded order
+           per connection, with both ECUs (7E8 engine, 7E9 gearbox, sometimes the gearbox first) as the car sent
+           them; shown with or without CAN headers like the app's ATH setting. Only the 14 PIDs in that log
+           (0C 10 06 08 0D 44 07 09 03 04 45 05 42 1F); everything else, the support bitmaps 01 00/20/40 included,
+           still comes from the emulator (no real bitmaps of the car are on record)
 
 Modes can be combined: hot,slow. The app connects to the proxy port instead of 35000.
 With --log FILE every request of the app is appended to FILE, one per line with a Unix time in front (the UI tests
@@ -22,6 +27,8 @@ check with it that blocked commands never reached the adapter and that the gearb
 Standard library only. Read-only like the apps: requests pass through unchanged.
 """
 import argparse
+import csv
+import os
 import re
 import socket
 import sys
@@ -116,27 +123,65 @@ def atf_answer(celsius, headers):
     return ("\r".join(lines) + "\r\r>").encode("latin1")
 
 
+C350_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "obdcore", "src", "test", "resources",
+                        "c350_log_20261119.csv")
+C350_FRAME = re.compile(r"^(7E[89A-F])([0-9A-F]{2})([0-9A-F]+)$")
+
+
+def load_c350(path=C350_LOG):
+    """PID → recorded answers in log order; each answer is a list of (ECU, data hex) as the car sent them."""
+    answers = {}
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f, delimiter=";"):
+            frames = []
+            for part in (row.get("raw") or "").split():
+                m = C350_FRAME.match(part)
+                if not m:
+                    frames = []
+                    break
+                length = int(m.group(2), 16)
+                data = m.group(3)
+                if not 1 <= length <= 7 or len(data) < 2 * length:
+                    frames = []
+                    break
+                frames.append((m.group(1), data[:2 * length]))
+            if frames:
+                answers.setdefault(row["pid"].upper(), []).append(frames)
+    return answers
+
+
+def c350_answer(frames, headers):
+    """One recorded answer as the ELM327 shows it (spaces on, like the emulator)."""
+    lines = []
+    for ecu, data in frames:
+        hexes = " ".join(data[k:k + 2] for k in range(0, len(data), 2))
+        lines.append(f"{ecu} {len(data) // 2:02X} {hexes}" if headers else hexes)
+    return ("\r".join(lines) + "\r\r>").encode("latin1")
+
+
 class Modes:
-    def __init__(self, rewrites, delay, atf):
-        self.rewrites, self.delay, self.atf = rewrites, delay, atf
+    def __init__(self, rewrites, delay, atf, c350=None):
+        self.rewrites, self.delay, self.atf, self.c350 = rewrites, delay, atf, c350
 
     def active(self):
-        return bool(self.rewrites or self.delay or self.atf is not None)
+        return bool(self.rewrites or self.delay or self.atf is not None or self.c350)
 
 
 def parse_modes(text):
-    rewrites, delay, atf = [], 0.0, None
+    rewrites, delay, atf, c350 = [], 0.0, None, None
     for mode in filter(None, (m.strip() for m in text.split(","))):
         name, _, value = mode.partition("=")
         if name == "slow":
             delay = float(value) if value else 0.7
         elif name == "atf":
             atf = float(value) if value else 125.0
+        elif name == "c350" and not value:
+            c350 = load_c350()
         elif name in REWRITES and not value:
             rewrites.append(REWRITES[name])
         else:
-            raise argparse.ArgumentTypeError(f"unknown mode '{mode}' (hot, weak, dtc, slow[=s], atf[=°C])")
-    modes = Modes(rewrites, delay, atf)
+            raise argparse.ArgumentTypeError(f"unknown mode '{mode}' (hot, weak, dtc, slow[=s], atf[=°C], c350)")
+    modes = Modes(rewrites, delay, atf, c350)
     if not modes.active():
         raise argparse.ArgumentTypeError("no mode given")
     return modes
@@ -147,6 +192,7 @@ class Requests:
 
     def __init__(self, log=None):
         self.log, self.buf, self.last, self.headers = log, b"", "", False
+        self.replayed = {}   # c350: next recorded answer per PID on this connection
 
     def feed(self, data):
         self.buf += data
@@ -215,8 +261,14 @@ def pipe(src, dst, modes=None, requests=None, track=False):
                 answer, buf = buf[:end], buf[end:]
                 if modes.delay:
                     time.sleep(modes.delay)
+                pid = requests.last[2:] if len(requests.last) == 4 and requests.last.startswith("01") else None
                 if modes.atf is not None and requests.last == "2130":
                     dst.sendall(atf_answer(modes.atf, requests.headers))
+                elif modes.c350 and pid in modes.c350 and pid != "00":
+                    recorded = modes.c350[pid]
+                    n = requests.replayed.get(pid, 0)
+                    requests.replayed[pid] = n + 1
+                    dst.sendall(c350_answer(recorded[n % len(recorded)], requests.headers))
                 else:
                     dst.sendall(rewrite(answer, modes.rewrites))
     except OSError:
@@ -237,7 +289,7 @@ def pipe(src, dst, modes=None, requests=None, track=False):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("modes", type=parse_modes, help="hot, weak, dtc, slow[=seconds], atf[=°C]; comma-separated")
+    p.add_argument("modes", type=parse_modes, help="hot, weak, dtc, slow[=seconds], atf[=°C], c350; comma-separated")
     p.add_argument("--listen", type=address, default=("192.168.178.50", 35010), help="host:port for the app")
     p.add_argument("--upstream", type=address, default=("192.168.178.50", 35000), help="ELM327 emulator host:port")
     p.add_argument("--log", help="append every request of the app to this file")

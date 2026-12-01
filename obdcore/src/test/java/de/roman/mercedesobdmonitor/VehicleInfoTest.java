@@ -56,6 +56,15 @@ public class VehicleInfoTest {
         assertEquals(List.of("AABBCCDD", "11223344"), VehicleInfo.cvns("00B\r0:490602AABBCC\r1:DD11223344\r", true));
     }
 
+    @Test public void twoCanEcusWithUnknownProtocolKeepBothCvns() {
+        // Review 01.12.2026: je eine 7-Byte-Antwort mit NODI 01 sah wie Legacy-Frames aus → eine CVN überschrieben
+        assertEquals(List.of("AABBCCDD", "11223344"),
+                VehicleInfo.cvns("49 06 01 AA BB CC DD\r49 06 01 11 22 33 44", null));
+        // ein Legacy-Steuergerät mit fortlaufenden Frames bleibt zusammengesetzt
+        assertEquals(List.of("AABBCCDD", "11223344"),
+                VehicleInfo.cvns("49 06 01 AA BB CC DD\r49 06 02 11 22 33 44", null));
+    }
+
     /** 49 08 10 + 16 Wörter: OBDCOND, IGNCNTR, dann 7 Paare. */
     private static final String IUPR = "023\r0:490810006400\r1:C8002800500002\r2:00500030005000\r"
             + "3:30005000000000\r4:00000000001400\r5:20CCCCCCCCCCCC\r";

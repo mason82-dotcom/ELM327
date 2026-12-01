@@ -35,7 +35,13 @@ public final class AnalysisController {
         this.recorder = new TrimRecorder(app, prefsName);
         this.prefsName = prefsName;
         this.refreshMs = refreshMs;
+        // Logs einmal je Prozess ins Fahrtenbuch übernehmen, bevor die Rotation (20 Dateien) alte löscht – sonst
+        // gingen Fahrten verloren, wenn die FAHRTEN-Seite lange nicht geöffnet wurde (Review 01.12.2026).
+        if (TRIPS_READ_AT_START.compareAndSet(false, true)) refreshTrips(() -> { });
     }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean TRIPS_READ_AT_START =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     /** Wird (gedrosselt, UI-Thread) aufgerufen, wenn sich der Bericht geändert haben kann; null in onStop. */
     public void setListener(Runnable listener) {
@@ -77,6 +83,7 @@ public final class AnalysisController {
     /** Trennen: laufende Karte sofort sichern (nicht erst beim nächsten Verbinden oder onStop). */
     public void connectionEnded() {
         recorder.save(analysis.trimMap, true);
+        refreshTrips(() -> { });   // beendete Fahrt gleich ins Fahrtenbuch (siehe Konstruktor)
     }
 
     /** Oberfläche nicht mehr angemeldet: keine veralteten Werte auswerten, Karte sichern. */
@@ -116,9 +123,18 @@ public final class AnalysisController {
 
     /** Gespeicherten Stand zeigen, Logs im Hintergrund nachlesen, danach aktualisieren (solange {@code owner} lebt). */
     public void refreshTripsInto(TextView view, Activity owner) {
-        if (view == null) return;
-        view.setText(tripReport(TRIP_ROWS) + "\n\nLese Logs …");
-        refreshTrips(() -> { if (!owner.isFinishing() && !owner.isDestroyed()) showTripsIn(view); });
+        refreshTripsInto(() -> view, owner);
+    }
+
+    /**
+     * Wie oben, schreibt das Ergebnis aber in die dann aktuelle Ansicht: baut die Oberfläche während des Lesens neu
+     * auf (Drehen), landet es sonst in der alten, nicht mehr sichtbaren Ansicht (Review 01.12.2026).
+     */
+    public void refreshTripsInto(java.util.function.Supplier<TextView> view, Activity owner) {
+        TextView now = view.get();
+        if (now == null) return;
+        now.setText(tripReport(TRIP_ROWS) + "\n\nLese Logs …");
+        refreshTrips(() -> { if (!owner.isFinishing() && !owner.isDestroyed()) showTripsIn(view.get()); });
     }
 
     /** Gespeicherten Fahrtenbuch-Stand in {@code view} schreiben. */
