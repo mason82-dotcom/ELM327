@@ -492,9 +492,15 @@ public final class ObdSession {
             append("Verbindungsfehler: " + e.getMessage());
             showStatusForConnection(session, "Verbindung fehlgeschlagen");
             invalidateAllLive(session);
-            closeClient();
+            // Prüfen und Beenden unter demselben Lock wie der Sitzungswechsel in start(): verbindet der Benutzer
+            // genau jetzt neu, darf dieser alte Thread den neuen Client nicht schließen und die neue Sitzung nicht
+            // inaktiv setzen (Review 01.12.2026).
+            synchronized (this) {
+                if (session != sessionGeneration.get()) return;
+                closeClient();
+                setActive(false);
+            }
             updateStats();
-            setActive(false);
         }
     }
 
@@ -1106,15 +1112,30 @@ public final class ObdSession {
             String report;
             boolean canceled;
             long completionToken;
+            IOException restoreFailed = null;
             try {
                 synchronized (c) {
                     enterDiagnosis(c);
                     try {
                         report = job.run(c);
                     } finally {
-                        // also after a parser error; an I/O error here drops the connection like any other
-                        if (c.isConnected()) leaveDiagnosis(c);
+                        // Auch nach einem Parserfehler. Scheitert nur das Zurückstellen (ATH1, z. B. Unterspannung
+                        // direkt nach dem Starttest), bleibt das fertige Ergebnis gültig; die Verbindung wird
+                        // verworfen und beim Neuaufbau ohnehin richtig eingestellt (Review 01.12.2026).
+                        if (c.isConnected()) {
+                            try {
+                                leaveDiagnosis(c);
+                            } catch (IOException e) {
+                                restoreFailed = e;
+                            }
+                        }
                     }
+                }
+                if (restoreFailed != null) {
+                    if (!dtcAbortRequested) ioErrors.incrementAndGet();
+                    append(title + ": Live-Einstellung nicht bestätigt (" + restoreFailed.getMessage()
+                            + ") · Verbindung wird neu aufgebaut");
+                    closeClientIfCurrent(c);
                 }
                 // Review #35–#37: Ab hier ist das Ergebnis vollständig; STOP kommt zu spät und verwirft es nicht.
                 synchronized (ObdSession.this) {
@@ -1135,6 +1156,8 @@ public final class ObdSession {
             } catch (RuntimeException e) {
                 if (!dtcAbortRequested) parserErrors.incrementAndGet();
                 report = title + " fehlgeschlagen (Auswertung):\n" + e;
+                // Header nicht zurückgestellt: mit Diagnose-Headern weiterpollen hieße falsche Zuordnung → neu aufbauen
+                if (restoreFailed != null) closeClientIfCurrent(c);
             } finally {
                 // Synchronisation mit cancelDtcScan: kein Abbruch nach Abschluss und
                 // keine neue Diagnose, bevor der alte Auftrag den Adapter freigegeben hat.

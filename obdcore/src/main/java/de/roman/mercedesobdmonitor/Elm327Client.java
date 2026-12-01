@@ -71,12 +71,22 @@ public final class Elm327Client implements Closeable {
         return header;
     }
 
+    /**
+     * Die Verbindung steht, aber der Befehl wurde nicht ausgeführt: von der Freigabeliste gesperrt oder vom Adapter
+     * nicht bestätigt (Header-/Reset-Befehl). Unterscheidet das vom Verbindungsabriss – ein Neuaufbau hilft hier nicht.
+     */
+    public static final class Refused extends IOException {
+        Refused(String message) {
+            super(message);
+        }
+    }
+
     public synchronized CommandResult sendCommand(String command, int timeoutMs) throws IOException {
         ensureConnected();
         String cmd = CommandSafety.normalize(command);
         if (cmd.isEmpty()) throw new IllegalArgumentException("Leerer ELM327-Befehl");
         if (!CommandSafety.isAllowed(cmd, header)) {
-            throw new IOException("Read-Only-Schutz: " + (CommandSafety.isAllowed(cmd)
+            throw new Refused("Read-Only-Schutz: " + (CommandSafety.isAllowed(cmd)
                     ? "Befehl passt nicht zum aktuellen Header " + header + " (ADR-001/004)"
                     : CommandSafety.blockedReason(cmd)));
         }
@@ -110,7 +120,7 @@ public final class Elm327Client implements Closeable {
         if (CommandSafety.changesHeader(cmd)) {
             if (!headerAcknowledged(cmd, raw)) {
                 // header was set to UNKNOWN_HEADER before transmission; keep it unknown.
-                throw new IOException("ELM327 hat den Header-/Reset-Befehl nicht bestätigt: "
+                throw new Refused("ELM327 hat den Header-/Reset-Befehl nicht bestätigt: "
                         + cmd + " → " + sanitize(raw));
             }
             header = CommandSafety.headerAfter(cmd, header);

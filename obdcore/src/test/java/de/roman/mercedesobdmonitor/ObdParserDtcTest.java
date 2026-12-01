@@ -1,6 +1,7 @@
 package de.roman.mercedesobdmonitor;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -16,6 +17,13 @@ public class ObdParserDtcTest {
     }
 
     // ---------- CAN (ISO 15765-4), explizit ----------
+
+    @Test public void canDtcWithHeaderStillOn() {
+        // Review 01.12.2026: ATH0 nicht bestätigt → Antwort mit Header darf keinen Code verlieren
+        assertEquals(l("P0171"), ObdParser.dtcs("7E8 04 43 01 01 71", 0x43, true));
+        assertTrue(ObdParser.hasDtcResponse("7E8 04 43 01 01 71", 0x43, true));
+        assertEquals(l("P0171", "P0700"), ObdParser.dtcs("7E8 04 43 01 01 71\r7E9 04 43 01 07 00", 0x43, true));
+    }
 
     @Test public void canSingleDtc() {
         assertEquals(l("P0171"), ObdParser.dtcs("43010171", 0x43, true));
