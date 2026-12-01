@@ -2,7 +2,7 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
-## Version 1.16.6 (Monitor) / 0.24.6 (Dashboard): Trim-Karte mit Volllast
+## Version 1.16.7 (Monitor) / 0.24.7 (Dashboard): Trim-Karte mit Volllast
 
 Anlass: Car-Scanner-Log des C350 vom 16.09.2026 ([Auswertung](docs/c350-carscanner-20260916.md)). Bis 80 % Last
 lag Bank 1 dort ~7 % über Bank 2, darüber nur noch ~1 %. Die Trim-Karte zählte alles ab 50 % Last als „hohe Last“;
