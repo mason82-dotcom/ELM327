@@ -1090,38 +1090,16 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     }
 
     private void handle(ResultRouter.Target target, String title, String message) {
-        String text = title + "\n\n" + message;
-        switch (target) {
-            case DTC_DETAILS:
-                results.put(target, text);
+        if (target.stored()) {
+            results.put(target, target.storedText(title, message));
+            if (target == ResultRouter.Target.DTC_DETAILS) {
                 dtcSummary = TextLines.firstLines(message, 6);
                 dtcState.setText(dtcSummary);
-                refreshResults();
-                show(Page.DTC_DETAILS);
-                break;
-            case MODE06: case MONITOR_TESTS: case INSPECTION:
-                results.put(target, text);
-                refreshResults();
-                show(target == ResultRouter.Target.INSPECTION ? Page.INSPECTION : Page.MODE06);
-                break;
-            case STARTER:
-                results.put(target, message);
-                refreshResults();
-                show(Page.TRIM);
-                break;
-            case PROFILE: case ATF: case CAN_MONITOR: case KWP:
-                results.put(target, message);
-                refreshResults();
-                show(Page.ANALYSIS);
-                break;
-            case TRIM:
-                results.put(target, text);
-                refreshResults();
-                dialog(title, message); // Anleitung verlangt eine Handlung (z. B. Drehzahl anheben)
-                break;
-            default:
-                dialog(title, message);
+            }
+            refreshResults();
         }
+        if (target.page() != null) show(target.page());
+        if (target.dialog()) dialog(title, message);
     }
 
     @Override

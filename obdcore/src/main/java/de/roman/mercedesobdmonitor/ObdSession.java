@@ -109,8 +109,8 @@ public final class ObdSession {
         }
     }
 
-    private static final String FUEL_BUTTON = "Fuel-Trim-Test";
-    private static final String FUEL_READY = "Fuel-Trim-Test: bereit";
+    private static final String FUEL_BUTTON = FuelTrimTest.BUTTON;
+    private static final String FUEL_READY = FuelTrimTest.READY;
     private static final String WARMUP_BUTTON = "Warmlauf-Check";
     private static final String WARMUP_READY = "Warmlauf-Check: bereit";
     /** 01 41 nur jeden n-ten Polling-Zyklus lesen (ändert sich langsam). */
@@ -1269,21 +1269,9 @@ public final class ObdSession {
             state.koeo = koeo;
             if (warmupText != null && warmupCheck.isRunning()) state.warmupStatus = warmupText;
 
-            if (koeo) {
-                state.fuelStatus = "Fuel-Trim-Test: Motor aus · STFT/Soll-Lambda derzeit nicht bewerten";
-            } else if (showTest) {
-                state.fuelStatus = "Fuel-Trim-Test: " + testUpdate.status;
-            } else {
-                state.fuelStatus = FUEL_READY;
-            }
-            if (testUpdate.failed) {
-                state.fuelButton = FUEL_BUTTON;
-                state.fuelStatus = "Fuel-Trim-Test: " + testUpdate.status;
-            }
-            if (testUpdate.completed && testUpdate.report != null) {
-                state.fuelButton = FUEL_BUTTON;
-                state.fuelStatus = "Fuel-Trim-Test: abgeschlossen";
-            }
+            FuelTrimTest.Display fuel = FuelTrimTest.display(koeo, showTest, testUpdate);
+            if (fuel.button != null) state.fuelButton = fuel.button;
+            state.fuelStatus = fuel.status;
             if (listener != null) {
                 listener.onPassive(state);
                 listener.onFuelTest(state.fuelButton, state.fuelStatus);

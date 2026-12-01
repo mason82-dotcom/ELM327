@@ -9,7 +9,51 @@ import de.roman.mercedesobdmonitor.ObdSession;
  * Fuel-Trim-Tests und des Warmlauf-Checks bleiben Dialoge, weil sie eine Handlung verlangen.
  */
 public final class ResultRouter {
-    public enum Target { DTC_DETAILS, MODE06, INSPECTION, MONITOR_TESTS, TRIM, PROFILE, ATF, STARTER, CAN_MONITOR, KWP, DIALOG }
+    public enum Target {
+        DTC_DETAILS(Page.DTC_DETAILS, true, false),
+        MODE06(Page.MODE06, true, false),
+        INSPECTION(Page.INSPECTION, true, false),
+        MONITOR_TESTS(Page.MODE06, true, false),
+        /** Anleitungen verlangen eine Handlung (z. B. Drehzahl anheben): gespeichert und als Dialog, Seite bleibt. */
+        TRIM(null, true, true),
+        PROFILE(Page.ANALYSIS, false, false),
+        ATF(Page.ANALYSIS, false, false),
+        STARTER(Page.TRIM, false, false),
+        CAN_MONITOR(Page.ANALYSIS, false, false),
+        KWP(Page.ANALYSIS, false, false),
+        /** Gewöhnlicher Dialog: nichts gespeichert. */
+        DIALOG(null, false, true);
+
+        private final Page page;
+        private final boolean withTitle;
+        private final boolean dialog;
+
+        Target(Page page, boolean withTitle, boolean dialog) {
+            this.page = page;
+            this.withTitle = withTitle;
+            this.dialog = dialog;
+        }
+
+        /** Seite, die das Ergebnis zeigt, oder null (Seite bleibt). */
+        Page page() {
+            return page;
+        }
+
+        /** Ob das Ergebnis für seine Seite gespeichert wird (alle außer {@link #DIALOG}). */
+        boolean stored() {
+            return this != DIALOG;
+        }
+
+        /** Gespeicherter Text: mit Titel als Überschrift oder nur die Meldung (die Seite hat schon eine). */
+        String storedText(String title, String message) {
+            return withTitle ? title + "\n\n" + message : message;
+        }
+
+        /** Ob zusätzlich ein Dialog erscheint. */
+        boolean dialog() {
+            return dialog;
+        }
+    }
 
     private ResultRouter() { }
 
