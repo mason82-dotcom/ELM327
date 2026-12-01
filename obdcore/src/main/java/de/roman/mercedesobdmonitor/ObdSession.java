@@ -469,7 +469,7 @@ public final class ObdSession {
             detectPids(session);
             String dp = ElmText.clean(command(session, "ATDP", 1800).raw);
             String dpn = ElmText.clean(command(session, "ATDPN", 1800).raw);
-            protocol = describeProtocol(dp, dpn);
+            protocol = LinkPolicy.describeProtocol(dp, dpn);
             protocolIsCan = ObdParser.isCanProtocol(dpn);
             protocolNumber = dpn;
             // 11-bit-CAN: headers on, so the engine's answer (7E8) wins over the transmission's (7E9).
@@ -1278,29 +1278,11 @@ public final class ObdSession {
 
     private void updatePassiveDiagnostics(int session) {
         if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return;
-        Double rpmValue = latestValues.get(0x0C);
-        Double voltageValue = latestValues.get(0x42);
-
-        final boolean koeo = rpmValue != null && rpmValue < 100.0;
-        final boolean koer = rpmValue != null && rpmValue >= 300.0;
-
-        final String stateText;
-        final int stateColor;
-        if (koeo) {
-            stateText = "Betriebszustand: KOEO · Zündung an / Motor aus";
-            stateColor = Color.rgb(255, 193, 7);
-        } else if (koer) {
-            stateText = "Betriebszustand: KOER · Motor läuft";
-            stateColor = Color.rgb(129, 199, 132);
-        } else if (rpmValue == null) {
-            stateText = "Betriebszustand: noch keine Drehzahlinformation";
-            stateColor = Color.LTGRAY;
-        } else {
-            stateText = "Betriebszustand: Startphase / unklar";
-            stateColor = Color.LTGRAY;
-        }
-
-        final String voltageText = evaluateVoltage(voltageValue, koeo, koer);
+        OperatingState op = OperatingState.of(latestValues.get(0x0C));
+        final boolean koeo = op.koeo;
+        final String stateText = op.text;
+        final int stateColor = op.color;
+        final String voltageText = op.voltageText(latestValues.get(0x42));
 
         FuelTrimTest.Update testUpdate = fuelTrimTest.tick(
                 latestValues, latestSequences, SystemClock.elapsedRealtime());
@@ -1387,53 +1369,6 @@ public final class ObdSession {
             append("Warmlauf-Check beendet");
             showDialog("Warmlauf-Auswertung", report);
         }
-    }
-
-    private static String evaluateVoltage(Double voltage, boolean koeo, boolean koer) {
-        if (voltage == null || Double.isNaN(voltage)) {
-            return "Spannungsbewertung: noch kein PID-0142-Wert";
-        }
-
-        if (koeo) {
-            if (voltage < 11.8) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · sehr niedrig unter Zündungslast · Batterie an den Polen prüfen",
-                        voltage);
-            }
-            if (voltage < 12.2) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · niedrig unter Zündungslast · Batteriezustand prüfen",
-                        voltage);
-            }
-            if (voltage < 12.5) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · mäßig unter Zündungslast",
-                        voltage);
-            }
-            return String.format(Locale.GERMANY,
-                    "Spannungsbewertung: %.3f V · unter Zündungslast plausibel",
-                    voltage);
-        }
-
-        if (koer) {
-            if (voltage < 13.2) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · Ladespannung auffällig niedrig",
-                        voltage);
-            }
-            if (voltage <= EngineAnalysis.CHARGE_MAX_NORMAL) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · Ladespannung plausibel",
-                        voltage);
-            }
-            return String.format(Locale.GERMANY,
-                    "Spannungsbewertung: %.3f V · Ladespannung auffällig hoch",
-                    voltage);
-        }
-
-        return String.format(Locale.GERMANY,
-                "Spannungsbewertung: %.3f V · Betriebszustand noch unklar",
-                voltage);
     }
 
     private void cancelFuelTrimForConnectionLoss(String reason) {
@@ -1598,26 +1533,6 @@ public final class ObdSession {
             }
         }
         return out;
-    }
-
-    private static String describeProtocol(String dp, String dpn) {
-        String code = dpn == null ? "" : dpn.trim().toUpperCase(Locale.US);
-        if (code.startsWith("A")) code = code.substring(1);
-        String decoded = switch (code) {
-            case "1" -> "SAE J1850 PWM";
-            case "2" -> "SAE J1850 VPW";
-            case "3" -> "ISO 9141-2";
-            case "4" -> "ISO 14230-4 KWP (5-baud)";
-            case "5" -> "ISO 14230-4 KWP (fast init)";
-            case "6" -> "ISO 15765-4 CAN 11 bit / 500 kbit/s";
-            case "7" -> "ISO 15765-4 CAN 29 bit / 500 kbit/s";
-            case "8" -> "ISO 15765-4 CAN 11 bit / 250 kbit/s";
-            case "9" -> "ISO 15765-4 CAN 29 bit / 250 kbit/s";
-            default -> "";
-        };
-        if (!decoded.isEmpty()) return decoded + " (ELM " + code + ")";
-        if (dp != null && !dp.isBlank()) return dp + (code.isEmpty() ? "" : " (" + code + ")");
-        return code.isEmpty() ? "Unbekannt" : "ELM-Protokoll " + code;
     }
 
     private synchronized void installClientForSession(Elm327Client candidate, int session) throws IOException {
@@ -1795,25 +1710,11 @@ public final class ObdSession {
 
     // ------------------------------------------------------------------ Prüfplan
 
-    private final TestPlan testPlan = new TestPlan();
-    private java.io.File testPlanFile;
+    private final TestPlanStore testPlan = new TestPlanStore(this::append);
 
     /** Prüfplan aus dem App-Speicher laden (einmal je App-Start); danach speichert jedes Ergebnis mit. */
     public void attachTestPlan(Context context) {
-        java.io.File f = new java.io.File(context.getApplicationContext().getFilesDir(), "pruefplan.txt");
-        synchronized (testPlan) {
-            if (f.equals(testPlanFile)) return;
-            testPlanFile = f;
-            testPlan.clear();
-            if (f.isFile()) {
-                try {
-                    String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-                    for (TestPlan.Record r : TestPlan.parse(text).records()) testPlan.record(r);
-                } catch (IOException e) {
-                    append("Prüfplan nicht lesbar: " + e.getMessage());
-                }
-            }
-        }
+        testPlan.attach(context.getApplicationContext().getFilesDir());
     }
 
     private void recordForPlan(Op op, String message) {
@@ -1822,47 +1723,25 @@ public final class ObdSession {
         long now = SystemClock.elapsedRealtime();
         Double coolant = LiveValues.fresh(latestValues, latestAt, 0x05, now, this::maxAgeMs);
         Double rpm = LiveValues.fresh(latestValues, latestAt, 0x0C, now, this::maxAgeMs);
-        synchronized (testPlan) {
-            testPlan.record(new TestPlan.Record(op, System.currentTimeMillis(), coolant == null ? Double.NaN : coolant,
-                    rpm == null ? Double.NaN : rpm, message));
-            saveTestPlan();
-        }
-    }
-
-    private void saveTestPlan() {
-        if (testPlanFile == null) return;
-        try {
-            java.nio.file.Files.write(testPlanFile.toPath(), testPlan.serialize().getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            append("Prüfplan nicht gespeichert: " + e.getMessage());
-        }
+        testPlan.record(new TestPlan.Record(op, System.currentTimeMillis(), coolant == null ? Double.NaN : coolant,
+                rpm == null ? Double.NaN : rpm, message));
     }
 
     public String testPlanChecklist() {
-        synchronized (testPlan) {
-            return testPlan.checklist();
-        }
+        return testPlan.checklist();
     }
 
     public int testPlanSize() {
-        synchronized (testPlan) {
-            return testPlan.records().size();
-        }
+        return testPlan.size();
     }
 
     public void clearTestPlan() {
-        synchronized (testPlan) {
-            testPlan.clear();
-            saveTestPlan();
-        }
+        testPlan.clear();
     }
 
     /** Teilen-Dialog mit dem vollständigen Prüfplan-Bericht als Text. */
     public android.content.Intent testPlanShareIntent(String appVersion) {
-        String text;
-        synchronized (testPlan) {
-            text = testPlan.report(java.time.ZoneId.systemDefault(), appVersion);
-        }
+        String text = testPlan.report(java.time.ZoneId.systemDefault(), appVersion);
         android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(android.content.Intent.EXTRA_SUBJECT, "Prüfplan C350 (OBD)")
                 .putExtra(android.content.Intent.EXTRA_TEXT, text);
