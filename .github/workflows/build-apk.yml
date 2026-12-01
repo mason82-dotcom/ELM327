@@ -64,7 +64,14 @@ jobs:
             dashboard/build/reports/lint-results-debug.html
           if-no-files-found: ignore
 
+      # Pull Requests: nur kompilieren (Apps und UI-Tests), keine APKs bauen oder hochladen – die gibt es erst nach dem
+      # Merge auf main (bzw. bei manuellem Start). Lint oben hat die Apps bereits übersetzt.
+      - name: Compile UI tests (pull requests)
+        if: github.event_name == 'pull_request'
+        run: ./gradlew :app:compileDebugAndroidTestJavaWithJavac :dashboard:compileDebugAndroidTestJavaWithJavac --stacktrace
+
       - name: Build debug APKs
+        if: github.event_name != 'pull_request'
         # assembleDebugAndroidTest: UI-Tests mitkompilieren (ausgeführt werden sie im Emulator, tools/android-emulator)
         # Schlüssel und Passwörter nur in diesem Schritt und nicht für Pull Requests
         env:
@@ -74,6 +81,7 @@ jobs:
         run: ./gradlew :app:assembleDebug :dashboard:assembleDebug :app:assembleDebugAndroidTest :dashboard:assembleDebugAndroidTest --stacktrace
 
       - name: Show signing certificate
+        if: github.event_name != 'pull_request'
         # nur der öffentliche Fingerabdruck: gleich bleibend = Updates möglich
         shell: bash
         run: |
@@ -81,6 +89,7 @@ jobs:
             | grep -m1 'SHA-256' || true
 
       - name: Rename APKs
+        if: github.event_name != 'pull_request'
         id: apk
         # Version aus build.gradle lesen (vorher fest v1.4.0/v0.8.0 und dadurch seit 1.5.0 falsch benannt)
         run: |
@@ -93,11 +102,13 @@ jobs:
           cp dashboard/build/outputs/apk/debug/dashboard-debug.apk "OBD_Dashboard_v${dash_v}-debug.apk"
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: ${{ steps.apk.outputs.app }}
           path: ${{ steps.apk.outputs.app }}.apk
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: ${{ steps.apk.outputs.dash }}
           path: ${{ steps.apk.outputs.dash }}.apk
