@@ -16,8 +16,9 @@
 - **Nur lesen:** Jeder Befehl läuft durch `CommandSafety`. Keine neuen Befehle ohne eigene ADR in `docs/`; Fehler
   löschen (Mode 04), Codierung, Stellglieder, Security Access, Schreiben und Flashen bleiben gesperrt.
 - Sprache: Oberfläche, Doku, CHANGELOG und Commit-Nachrichten auf Deutsch.
-- Prüfen vor jedem Push (wie die CI):
-  `./gradlew :obdcore:testDebugUnitTest :app:testDebugUnitTest :dashboard:testDebugUnitTest :obdcore:lintDebug :app:lintDebug :dashboard:lintDebug :app:assembleDebug :dashboard:assembleDebug`
+- Prüfen vor jedem Push (wie die CI bei Pull Requests, ohne APKs – die baut die CI erst auf `main`):
+  `./gradlew :obdcore:testDebugUnitTest :app:testDebugUnitTest :dashboard:testDebugUnitTest :obdcore:lintDebug :app:lintDebug :dashboard:lintDebug :app:compileDebugAndroidTestJavaWithJavac :dashboard:compileDebugAndroidTestJavaWithJavac`
+  APKs (`assembleDebug`) nur bauen, wenn sie gebraucht werden (Installation, Emulator).
 - Jede Änderung für Benutzer: Version in `app/build.gradle` und `dashboard/build.gradle` erhöhen (`versionCode` und
   `versionName`) und einen Eintrag oben in `CHANGELOG.md`. Laufen mehrere PRs parallel, Versionsnummern abstimmen.
 - Ohne Fahrzeug testen: ELM327-Simulator und `proxy.py` (`tools/elm327-emulator/README.md`), Kern direkt mit
