@@ -76,6 +76,9 @@ public class C350LogTest {
         assertEquals(EngineAnalysis.TrimMap.Band.IDLE, EngineAnalysis.TrimMap.band(680.0, 0.0, 26.0));
         assertEquals(EngineAnalysis.TrimMap.Band.PART, EngineAnalysis.TrimMap.band(1500.0, 50.0, 30.0));
         assertEquals(EngineAnalysis.TrimMap.Band.HIGH, EngineAnalysis.TrimMap.band(2400.0, 90.0, 70.0));
+        assertEquals(EngineAnalysis.TrimMap.Band.HIGH, EngineAnalysis.TrimMap.band(2400.0, 90.0, 79.9));
+        assertEquals(EngineAnalysis.TrimMap.Band.FULL, EngineAnalysis.TrimMap.band(2700.0, 90.0, 80.0));
+        assertEquals(EngineAnalysis.TrimMap.Band.FULL, EngineAnalysis.TrimMap.band(3000.0, 100.0, 100.0));
         assertNull(EngineAnalysis.TrimMap.band(null, 0.0, 20.0));
         // Stand mit erhöhter Drehzahl (Hochdrehen in P/N) ist weder Leerlauf noch Last
         assertNull(EngineAnalysis.TrimMap.band(1500.0, 0.0, 20.0));
@@ -105,6 +108,48 @@ public class C350LogTest {
         assertFalse(v, v.contains("Falschluft"));
         assertTrue(v, v.endsWith("(Richtwert, keine Diagnose)"));
         assertTrue(map.table(), map.table().contains("Leerlauf: B1 +9,3 % · B2 +2,5 % (n 30)"));
+    }
+
+    /**
+     * Car-Scanner-Log 16.09.2026: bis 80 % Last B1 +12,5 / B2 +5,5 %, unter Volllast B1 +6,5 / B2 +5,8 % – der
+     * Bankunterschied schrumpft, das Urteil „bankspezifisch“ bleibt (Volllast zählt nicht zur Konsistenzprüfung).
+     */
+    @Test
+    public void trimMapFullLoadShrinks() {
+        EngineAnalysis.TrimMap map = new EngineAnalysis.TrimMap();
+        feed(map, 30, 12.9, 5.5, 530, 0, 25);
+        feed(map, 30, 12.5, 5.5, 1600, 70, 35);
+        feed(map, 30, 12.0, 5.0, 1800, 80, 60);
+        feed(map, 25, 6.5, 5.8, 2700, 90, 95);
+        String v = map.verdict();
+        assertTrue(v, v.startsWith("Bank 1 wird in Leerlauf und unter Last stärker angefettet"));
+        assertTrue(v, v.contains("unter Volllast schrumpft der Unterschied auf +0,7 % (darunter +7,0 %)"));
+        assertTrue(v, v.contains("Abgasleck"));
+        assertTrue(map.table(), map.table().endsWith("Volllast: B1 +6,5 % · B2 +5,8 % (n 25)"));
+        // Volllast zählt nicht zu „unter Last“
+        assertTrue(map.split(), map.split().contains("Bank 1 zusätzlich +7,4 % / +7,0 %"));
+    }
+
+    @Test
+    public void trimMapFullLoadKeepsDifference() {
+        EngineAnalysis.TrimMap map = new EngineAnalysis.TrimMap();
+        feed(map, 30, 12.0, 5.0, 680, 0, 25);
+        feed(map, 30, 12.0, 5.0, 1600, 70, 35);
+        feed(map, 25, 13.0, 5.5, 2700, 90, 95);
+        String v = map.verdict();
+        assertTrue(v, v.contains("Unterschied bleibt unter Volllast (+7,5 %, darunter +7,0 %)"));
+        assertTrue(v, v.contains("Einspritzventile oder Sonde Bank 1"));
+        // ohne Volllast keine Aussage dazu, zu wenige Proben ebenso
+        EngineAnalysis.TrimMap few = new EngineAnalysis.TrimMap();
+        feed(few, 30, 12.0, 5.0, 1600, 70, 35);
+        feed(few, 10, 6.0, 5.5, 2700, 90, 95);
+        assertFalse(few.verdict(), few.verdict().contains("Volllast"));
+        assertTrue(few.table(), few.table().contains("Volllast: sammelt (10/20)"));
+        // ohne Bankunterschied darunter keine Volllast-Aussage
+        EngineAnalysis.TrimMap even = new EngineAnalysis.TrimMap();
+        feed(even, 30, 3.0, 2.0, 1600, 70, 35);
+        feed(even, 25, -4.0, 2.0, 2700, 90, 95);
+        assertFalse(even.verdict(), even.verdict().contains("Volllast"));
     }
 
     @Test
@@ -258,7 +303,10 @@ public class C350LogTest {
         assertTrue(map.verdict(), map.verdict().startsWith("Bank 1 wird in Leerlauf und unter Last stärker angefettet"));
         // echtes Log: gemeinsamer Anteil klein und lastunabhängig, der Unterschied liegt bei Bank 1
         assertTrue(map.split(), map.split().contains("lastunabhängig"));
-        assertTrue(map.split(), map.split().contains("Bank 1 zusätzlich +6,7 % / +7,7 %"));
+        // Volllast hatte das Log nur 10 Proben (zu wenige); sie zählen nicht mehr zu „unter Last“
+        assertEquals(10, map.samples(EngineAnalysis.TrimMap.Band.FULL));
+        assertTrue(map.table(), map.table().contains("Volllast: sammelt (10/20)"));
+        assertTrue(map.split(), map.split().contains("Bank 1 zusätzlich +6,7 % / +7,9 %"));
     }
 
     // ------------------------------------------------------------------ zwei Antwortende (Motor + Getriebe)

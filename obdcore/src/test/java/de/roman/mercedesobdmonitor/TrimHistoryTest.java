@@ -105,6 +105,36 @@ public class TrimHistoryTest {
         assertFalse(old.entries().get(0).isImported());
     }
 
+    /** Zeilen bis 1.16.6 (drei Bänder) werden gelesen, Volllast fehlt dann; neu gespeichert mit vier Bändern. */
+    @Test
+    public void parsesRowsWithoutFullLoad() {
+        TrimHistory h = TrimHistory.parse("1795108147305;1795109047305;1;12.0;10.0;;4.0;3.0;;20;20;0\n");
+        assertEquals(1, h.entries().size());
+        TrimHistory.Entry e = h.entries().get(0);
+        assertTrue(e.isImported());
+        assertEquals(10.0, e.mean(1, EngineAnalysis.TrimMap.Band.PART), 1e-9);
+        assertNull(e.mean(1, EngineAnalysis.TrimMap.Band.FULL));
+        assertEquals(0, e.samples(EngineAnalysis.TrimMap.Band.FULL));
+        assertEquals("1795108147305;1795109047305;1;12.000;10.000;;;4.000;3.000;;;20;20;0;0\n", h.serialize());
+        assertEquals(h.serialize(), TrimHistory.parse(h.serialize()).serialize());
+    }
+
+    /** Volllast steht im Verlauf, zählt aber nicht zur Bankdifferenz; nur Volllast ergibt keinen Eintrag. */
+    @Test
+    public void fullLoadNotInBankDifference() {
+        EngineAnalysis.TrimMap m = map(12.0, 5.0, 12.0, 5.0);
+        for (int i = 0; i < EngineAnalysis.TrimMap.MIN_SAMPLES; i++) m.add(0.0, 6.0, 0.0, 6.0, 2, 90.0, 2800.0, 90.0, 95.0);
+        TrimHistory.Entry e = TrimHistory.snapshot(NOV_07, NOV_07 + 15 * MIN, m);
+        assertEquals(6.0, e.mean(1, EngineAnalysis.TrimMap.Band.FULL), 1e-9);
+        assertEquals(7.0, e.bankDifference(), 1e-9);
+        TrimHistory h = new TrimHistory();
+        h.upsert(e);
+        assertTrue(h.table(BERLIN, 5), h.table(BERLIN, 5).contains("B1 +12,0/+12,0/–/+6,0 · B2 +5,0/+5,0/–/+6,0"));
+        EngineAnalysis.TrimMap fullOnly = new EngineAnalysis.TrimMap();
+        for (int i = 0; i < EngineAnalysis.TrimMap.MIN_SAMPLES; i++) fullOnly.add(0.0, 6.0, 0.0, 1.0, 2, 90.0, 2800.0, 90.0, 95.0);
+        assertNull(TrimHistory.snapshot(NOV_07, NOV_07 + MIN, fullOnly));
+    }
+
     @Test
     public void tableNewestFirst() {
         TrimHistory h = new TrimHistory();
@@ -114,7 +144,7 @@ public class TrimHistoryTest {
         String[] rows = h.table(BERLIN, 5).split("\n");
         assertEquals(4, rows.length);
         assertEquals("19.11. 16:17  Δ B1−B2 +7,2 %", rows[0]);
-        assertEquals("  B1 +11,7/+10,2/– · B2 +4,3/+3,1/–", rows[1]);
+        assertEquals("  B1 +11,7/+10,2/–/– · B2 +4,3/+3,1/–/–", rows[1]);
         assertTrue(rows[2], rows[2].startsWith("07.11. 16:17  Δ B1−B2"));
         h.addImported(trip(NOV_07 + 13 * DAY, 9, 2, 9, 2));
         String[] one = h.table(BERLIN, 1).split("\n");
