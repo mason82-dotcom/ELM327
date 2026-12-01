@@ -210,21 +210,31 @@ public final class EngineAnalysis {
      * (Korrektur im Leerlauf hoch, fällt mit Last) von einer bankspezifischen oder lastunabhängigen Ursache.
      * Schwellen wie im Fuel-Trim-Test (Bankdifferenz ≥ 5 %, Orientierungsgrenze ±10 %). Anlass: Log C350
      * 07.11.2026 – Bank 1 durchgehend etwa +11 %, Bank 2 etwa +4 %, über alle Lastbereiche.
+     * <p>
+     * Volllast (Last ≥ 80 %) ist ein eigenes Band: Im Car-Scanner-Log vom 16.09.2026 lag der Bankunterschied bis 80 %
+     * Last bei ~7 %, darüber nur noch bei ~1 %. Ein Unterschied, der unter Volllast schrumpft, ist eine feste
+     * Fremdluftmenge vor der Sonde (Abgasleck), einer, der bleibt, eher Einspritzventile oder Sonde. Volllast zählt
+     * nicht zu „unter Last“ ({@link #loaded}) und nicht zur Bankdifferenz-Prüfung – sie wird getrennt verglichen.
      */
     public static final class TrimMap {
-        public enum Band { IDLE, PART, HIGH }
+        public enum Band { IDLE, PART, HIGH, FULL }
         public static final int MIN_SAMPLES = 20;
         /** Berechnete Last (01 04), ab der „hohe Last“ gilt. */
         public static final double HIGH_LOAD = 50.0;
-        private final double[] sum1 = new double[3], sum2 = new double[3];
-        private final int[] count = new int[3];
+        /** Berechnete Last (01 04), ab der „Volllast“ gilt (dann nicht mehr „hohe Last“). */
+        public static final double FULL_LOAD = 80.0;
+        /** So viel muss die Bankdifferenz unter Volllast kleiner sein als bis 80 % Last, damit sie „schrumpft“. */
+        public static final double FULL_LOAD_SHRINK = 3.0;
+        private static final int BANDS = Band.values().length;
+        private final double[] sum1 = new double[BANDS], sum2 = new double[BANDS];
+        private final int[] count = new int[BANDS];
 
         /** Band einer Probe; null, wenn nicht eindeutig (z. B. fehlende Werte). */
         public static Band band(Double rpm, Double speed, Double load) {
             if (rpm == null || load == null) return null;
             if (speed == null) return null;
             if (speed < 3) return rpm < 1000 ? Band.IDLE : null;   // Standgas erhöht/Hochdrehen im Stand: keine Last
-            return load >= HIGH_LOAD ? Band.HIGH : Band.PART;
+            return load >= FULL_LOAD ? Band.FULL : load >= HIGH_LOAD ? Band.HIGH : Band.PART;
         }
 
         /** Probe aufnehmen; nur geregelt (Status 2), Kühlmittel ≥ 70 °C, alle vier Trims vorhanden. */
@@ -248,10 +258,16 @@ public final class EngineAnalysis {
             Double lambda = sample.apply(0x44), st = sample.apply(0x03), rpm = sample.apply(0x0C);
             Integer status = st == null ? null : (int) Math.round(st);
             if (isOverrun(lambda, status, sample.apply(0x45), rpm) || isLambdaSaturated(lambda)) return false;
-            int before = count[0] + count[1] + count[2];
+            int before = total();
             add(sample.apply(0x06), sample.apply(0x07), sample.apply(0x08), sample.apply(0x09), status,
                     sample.apply(0x05), rpm, sample.apply(0x0D), sample.apply(0x04));
-            return count[0] + count[1] + count[2] > before;
+            return total() > before;
+        }
+
+        private int total() {
+            int n = 0;
+            for (int c : count) n += c;
+            return n;
         }
 
         public void reset() {
@@ -274,7 +290,7 @@ public final class EngineAnalysis {
         /** Tabelle je Band, z. B. „Leerlauf  B1 +10,2 % · B2 +3,1 % (n 160)“. */
         public String table() {
             StringBuilder sb = new StringBuilder();
-            String[] names = {"Leerlauf", "Teillast", "hohe Last"};
+            String[] names = {"Leerlauf", "Teillast", "hohe Last", "Volllast"};
             for (Band b : Band.values()) {
                 Double m1 = mean(1, b), m2 = mean(2, b);
                 sb.append(names[b.ordinal()]).append(": ");
@@ -283,7 +299,7 @@ public final class EngineAnalysis {
                 } else {
                     sb.append(String.format(Locale.GERMANY, "B1 %+.1f %% · B2 %+.1f %% (n %d)", m1, m2, count[b.ordinal()]));
                 }
-                if (b != Band.HIGH) sb.append('\n');
+                if (b != Band.FULL) sb.append('\n');
             }
             return sb.toString();
         }
@@ -299,7 +315,7 @@ public final class EngineAnalysis {
             int sign = 0;
             boolean consistent = true;
             double maxDiff = 0;
-            for (Band b : Band.values()) {
+            for (Band b : new Band[]{Band.IDLE, Band.PART, Band.HIGH}) {
                 Double m1 = mean(1, b), m2 = mean(2, b);
                 if (m1 == null) continue;
                 double d = m1 - m2;
@@ -322,6 +338,8 @@ public final class EngineAnalysis {
             } else if (maxDiff >= 5.0) {
                 sb.append("Bänke unterscheiden sich nur in einzelnen Lastbereichen; ");
             }
+            String full = fullLoadVerdict();
+            if (full != null) sb.append(full).append("; ");
             boolean leak = (i1 != null && loaded1 != null && i1 > 10 && loaded1 < i1 - 5)
                     || (i2 != null && loaded2 != null && i2 > 10 && loaded2 < i2 - 5);
             if (leak) sb.append("Korrektur im Leerlauf hoch und mit Last fallend – passt zu Falschluft; ");
@@ -341,6 +359,27 @@ public final class EngineAnalysis {
             }
             if (sb.length() == 0) return "unauffällig (innerhalb ±10 %, Bänke gleichlaufend)";
             return sb.substring(0, sb.length() - 2) + " (Richtwert, keine Diagnose)";
+        }
+
+        /**
+         * Bankdifferenz unter Volllast gegen die bis 80 % Last (Teillast/hohe Last, sonst Leerlauf); null ohne
+         * Volllastwerte oder ohne Bankunterschied darunter.
+         */
+        String fullLoadVerdict() {
+            Double full = diff(Band.FULL);
+            if (full == null) return null;
+            Double below = diffLoaded();
+            if (below == null) below = diff(Band.IDLE);
+            if (below == null || Math.abs(below) < 5.0) return null;
+            int rich = below > 0 ? 1 : 2;
+            double b = Math.abs(below), f = below > 0 ? full : -full;
+            if (b - f >= FULL_LOAD_SHRINK) {
+                return String.format(Locale.GERMANY, "unter Volllast schrumpft der Unterschied auf %+.1f %% (darunter %+.1f %%) – "
+                        + "passt zu einer festen Fremdluftmenge vor der Sonde Bank %d (Abgasleck am Krümmer/Flansch), "
+                        + "weniger zu Einspritzventilen", f, b, rich);
+            }
+            return String.format(Locale.GERMANY, "Unterschied bleibt unter Volllast (%+.1f %%, darunter %+.1f %%) – "
+                    + "eher Einspritzventile oder Sonde Bank %d als ein Abgasleck", f, b, rich);
         }
 
         /** Ab diesem Betrag zählt ein gemeinsamer Anteil beider Bänke. */
@@ -419,7 +458,7 @@ public final class EngineAnalysis {
             return v == null ? "–" : String.format(Locale.GERMANY, "%+.1f %%", v);
         }
 
-        /** Mittel der Lastbänder Teillast/hohe Last einer Bank (gewichtet), null ohne Daten. */
+        /** Mittel der Lastbänder Teillast/hohe Last einer Bank (gewichtet, ohne Volllast), null ohne Daten. */
         private Double loaded(int bank) {
             double s = 0;
             int n = 0;

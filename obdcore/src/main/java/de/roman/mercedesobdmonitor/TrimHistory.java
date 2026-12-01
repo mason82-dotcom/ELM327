@@ -24,6 +24,9 @@ public final class TrimHistory {
     /** Gesamtkorrektur, ab der typischerweise P0171/P0174 (System zu mager) gesetzt wird – Richtwert. */
     public static final double LEAN_CODE_LIMIT = 25.0;
     private static final int BANDS = EngineAnalysis.TrimMap.Band.values().length;
+    /** Bänder bis Version 1.16.5 (ohne Volllast); solche Zeilen werden weiter gelesen. */
+    private static final int OLD_BANDS = 3;
+    private static final int FULL = EngineAnalysis.TrimMap.Band.FULL.ordinal();
 
     /** Was {@link #upsert} bzw. {@link #addImported} mit einem Eintrag gemacht hat. */
     public enum Outcome {
@@ -68,12 +71,15 @@ public final class TrimHistory {
             return samples[b.ordinal()];
         }
 
-        /** Bankdifferenz B1−B2, nach Proben gewichtet über alle Bänder mit Mittelwert. */
+        /**
+         * Bankdifferenz B1−B2, nach Proben gewichtet über Leerlauf, Teillast und hohe Last. Volllast zählt nicht mit:
+         * Sie kommt nur in manchen Fahrten vor und würde den Verlauf zwischen den Fahrten verzerren.
+         */
         public Double bankDifference() {
             double s = 0;
             int n = 0;
             for (int i = 0; i < BANDS; i++) {
-                if (Double.isNaN(bank1[i])) continue;
+                if (i == FULL || Double.isNaN(bank1[i])) continue;
                 s += (bank1[i] - bank2[i]) * samples[i];
                 n += samples[i];
             }
@@ -97,7 +103,7 @@ public final class TrimHistory {
 
     private final List<Entry> entries = new ArrayList<>();
 
-    /** Abbild der Trim-Karte für die Zeitspanne Start–Ende; null, solange kein Band genug Proben hat. */
+    /** Abbild der Trim-Karte für die Zeitspanne Start–Ende; null, solange kein Band außer Volllast genug Proben hat. */
     public static Entry snapshot(long startedAtMs, long endedAtMs, EngineAnalysis.TrimMap map) {
         Entry e = new Entry(startedAtMs, endedAtMs);
         boolean any = false;
@@ -107,7 +113,7 @@ public final class TrimHistory {
             e.samples[i] = map.samples(b);
             e.bank1[i] = m1 == null ? Double.NaN : m1;
             e.bank2[i] = m2 == null ? Double.NaN : m2;
-            any |= m1 != null;
+            any |= m1 != null && i != FULL;   // nur Volllast ergibt keine Bankdifferenz für den Verlauf
         }
         return any ? e : null;
     }
@@ -168,8 +174,8 @@ public final class TrimHistory {
     // ------------------------------------------------------------------ Speichern (SharedPreferences)
 
     /**
-     * Eine Zeile je Verbindung: Start;Ende;importiert(0/1);B1 L/T/H;B2 L/T/H;n L/T/H (Punkt als Dezimalzeichen,
-     * leer = NaN). Zeilen der Version 0.5.0 ohne Ende/Herkunft werden weiter gelesen.
+     * Eine Zeile je Verbindung: Start;Ende;importiert(0/1);B1 L/T/H/V;B2 L/T/H/V;n L/T/H/V (Punkt als Dezimalzeichen,
+     * leer = NaN). Zeilen ohne Volllast (bis 1.16.5) und der Version 0.5.0 ohne Ende/Herkunft werden weiter gelesen.
      */
     public String serialize() {
         StringBuilder sb = new StringBuilder();
@@ -190,9 +196,10 @@ public final class TrimHistory {
         if (text == null) return h;
         for (String line : text.split("\n")) {
             String[] f = line.split(";", -1);
-            int o;
-            if (f.length == 3 + 3 * BANDS) o = 3;
-            else if (f.length == 1 + 3 * BANDS) o = 1;      // Format 0.5.0
+            int o, nb;
+            if (f.length == 3 + 3 * BANDS) { o = 3; nb = BANDS; }
+            else if (f.length == 3 + 3 * OLD_BANDS) { o = 3; nb = OLD_BANDS; }   // bis 1.16.5, ohne Volllast
+            else if (f.length == 1 + 3 * OLD_BANDS) { o = 1; nb = OLD_BANDS; }   // Format 0.5.0
             else continue;
             try {
                 long start = Long.parseLong(f[0]);
@@ -201,10 +208,12 @@ public final class TrimHistory {
                     if (!f[2].equals("0") && !f[2].equals("1")) throw new NumberFormatException();
                     e.imported = f[2].equals("1");
                 }
-                for (int i = 0; i < BANDS; i++) {
+                java.util.Arrays.fill(e.bank1, Double.NaN);
+                java.util.Arrays.fill(e.bank2, Double.NaN);
+                for (int i = 0; i < nb; i++) {
                     e.bank1[i] = f[o + i].isEmpty() ? Double.NaN : Double.parseDouble(f[o + i]);
-                    e.bank2[i] = f[o + BANDS + i].isEmpty() ? Double.NaN : Double.parseDouble(f[o + BANDS + i]);
-                    e.samples[i] = Integer.parseInt(f[o + 2 * BANDS + i]);
+                    e.bank2[i] = f[o + nb + i].isEmpty() ? Double.NaN : Double.parseDouble(f[o + nb + i]);
+                    e.samples[i] = Integer.parseInt(f[o + 2 * nb + i]);
                     if (Double.isNaN(e.bank1[i]) != Double.isNaN(e.bank2[i])) throw new NumberFormatException();
                 }
                 if (e.bankDifference() == null) continue;
@@ -220,7 +229,8 @@ public final class TrimHistory {
 
     /**
      * Letzte Verbindungen, neueste zuerst, je Eintrag zwei Zeilen (passt auch hochkant ohne Umbruch mitten im Eintrag):
-     * „19.11. 18:38  Δ B1−B2 +7,7 % (Log)“ und darunter „  B1 +11,9/+11,2/+10,4 · B2 +4,8/+3,2/+3,7“.
+     * „19.11. 18:38  Δ B1−B2 +7,7 % (Log)“ und darunter „  B1 +11,9/+11,2/+10,4/– · B2 +4,8/+3,2/+3,7/–“
+     * (Leerlauf/Teillast/hohe Last/Volllast).
      */
     public String table(ZoneId zone, int maxRows) {
         if (entries.isEmpty()) return "noch keine Verbindung mit genug Werten gespeichert";

@@ -94,7 +94,7 @@ public final class LiveAnalysis {
         if (split != null) sb.append("\n  ").append(split);
         sb.append("\n\n");
         if (history != null) {
-            sb.append("TRIM-VERLAUF (je Verbindung, neueste zuerst; Leerlauf/Teillast/hohe Last)\n  ")
+            sb.append("TRIM-VERLAUF (je Verbindung, neueste zuerst; Leerlauf/Teillast/hohe Last/Volllast)\n  ")
                     .append(history.table(zone, 5).replace("\n", "\n  "))
                     .append("\n  ").append(history.verdict()).append("\n\n");
         }

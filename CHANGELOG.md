@@ -2,6 +2,19 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
+## Version 1.16.6 (Monitor) / 0.24.6 (Dashboard): Trim-Karte mit Volllast
+
+Anlass: Car-Scanner-Log des C350 vom 16.09.2026 ([Auswertung](docs/c350-carscanner-20260916.md)). Bis 80 % Last
+lag Bank 1 dort ~7 % über Bank 2, darüber nur noch ~1 %. Die Trim-Karte zählte alles ab 50 % Last als „hohe Last“;
+die wenigen Volllastwerte gingen im Mittel unter (Log 07.11.: 10 von 53 Proben).
+
+- **Vierter Bereich „Volllast“** (berechnete Last ≥ 80 %) in Trim-Karte und Trim-Verlauf; „hohe Last“ ist jetzt
+  50–80 %. Mindestens 20 Proben wie die anderen Bereiche.
+- **Einordnung:** Schrumpft der Bankunterschied unter Volllast um mindestens 3 %-Punkte, nennt die Analyse eine
+  feste Fremdluftmenge vor der Sonde (Abgasleck am Krümmer/Flansch); bleibt er, eher Einspritzventile oder Sonde.
+  Volllast zählt nicht zu „unter Last“ und nicht zur Bankdifferenz im Verlauf, damit Fahrten vergleichbar bleiben.
+- Gespeicherte Verläufe (drei Bereiche) werden weiter gelesen; Volllast ist dort „–“.
+
 ## Version 1.16.5 (Monitor) / 0.24.5 (Dashboard): Messwertprüfung
 
 Ergebnis der Prüfung aller Messwerte gegen 47 269 Rohantworten des C350 (25.11.2026): Formeln und Quelle stimmen; zwölf
