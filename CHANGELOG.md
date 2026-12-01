@@ -31,6 +31,11 @@ Keine neuen Befehle; die Freigabeliste hielt jeder Prüfung stand.
 - **Monitor-App:** Ein abgebrochener Berechtigungsdialog meldete fälschlich „ohne Berechtigung keine Verbindung“.
 - **Konsole:** Verwarf eine Diagnose die Verbindung, während die Live-Abfrage wartete, meldete diese zusätzlich einen
   falschen „I/O“-Fehler und zählte ihn in der Statistik.
+- **Aufgeräumt (ohne Verhaltensänderung):** Aus `ObdSession` und `DashboardActivity` herausgelöst und jetzt erstmals
+  getestet: Betriebszustand und Spannungsbewertung (`OperatingState`, vor dem Umbau mit 75 010 Wertepaaren gegen den
+  alten Code verglichen), Protokoll im Klartext (`LinkPolicy`), Prüfplan-Ablage (`TestPlanStore`), Ablauf der
+  Warnungen mit Takt, Ton und „Ton aus“ (`WarningController`), Seitennavigation des Dashboards (`Page`),
+  Verlaufskurven (`TrendSpec`) und Textzeilen. 35 neue Tests.
 - **Neu: Kern gegen den echten Simulator** (`SimulatorIntegrationTest`): Verbindungsaufbau, Live-Werte, Fehlercodes,
   HU/AU-Vorcheck, Mode 06, ATF und Getriebe live laufen ohne Android gegen den ELM327-Simulator, über `proxy.py` auch
   mit Fehlercodes und Gang/ATF; ohne `ELM_SIM` übersprungen (Anleitung in tools/elm327-emulator).
