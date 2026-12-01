@@ -105,7 +105,7 @@ public class TrimHistoryTest {
         assertFalse(old.entries().get(0).isImported());
     }
 
-    /** Zeilen bis 1.16.5 (drei Bänder) werden gelesen, Volllast fehlt dann; neu gespeichert mit vier Bändern. */
+    /** Zeilen bis 1.16.6 (drei Bänder) werden gelesen, Volllast fehlt dann; neu gespeichert mit vier Bändern. */
     @Test
     public void parsesRowsWithoutFullLoad() {
         TrimHistory h = TrimHistory.parse("1795108147305;1795109047305;1;12.0;10.0;;4.0;3.0;;20;20;0\n");

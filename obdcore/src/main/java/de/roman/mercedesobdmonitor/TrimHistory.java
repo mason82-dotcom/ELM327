@@ -24,7 +24,7 @@ public final class TrimHistory {
     /** Gesamtkorrektur, ab der typischerweise P0171/P0174 (System zu mager) gesetzt wird – Richtwert. */
     public static final double LEAN_CODE_LIMIT = 25.0;
     private static final int BANDS = EngineAnalysis.TrimMap.Band.values().length;
-    /** Bänder bis Version 1.16.5 (ohne Volllast); solche Zeilen werden weiter gelesen. */
+    /** Bänder bis Version 1.16.6 (ohne Volllast); solche Zeilen werden weiter gelesen. */
     private static final int OLD_BANDS = 3;
     private static final int FULL = EngineAnalysis.TrimMap.Band.FULL.ordinal();
 
@@ -175,7 +175,7 @@ public final class TrimHistory {
 
     /**
      * Eine Zeile je Verbindung: Start;Ende;importiert(0/1);B1 L/T/H/V;B2 L/T/H/V;n L/T/H/V (Punkt als Dezimalzeichen,
-     * leer = NaN). Zeilen ohne Volllast (bis 1.16.5) und der Version 0.5.0 ohne Ende/Herkunft werden weiter gelesen.
+     * leer = NaN). Zeilen ohne Volllast (bis 1.16.6) und der Version 0.5.0 ohne Ende/Herkunft werden weiter gelesen.
      */
     public String serialize() {
         StringBuilder sb = new StringBuilder();
@@ -198,7 +198,7 @@ public final class TrimHistory {
             String[] f = line.split(";", -1);
             int o, nb;
             if (f.length == 3 + 3 * BANDS) { o = 3; nb = BANDS; }
-            else if (f.length == 3 + 3 * OLD_BANDS) { o = 3; nb = OLD_BANDS; }   // bis 1.16.5, ohne Volllast
+            else if (f.length == 3 + 3 * OLD_BANDS) { o = 3; nb = OLD_BANDS; }   // bis 1.16.6, ohne Volllast
             else if (f.length == 1 + 3 * OLD_BANDS) { o = 1; nb = OLD_BANDS; }   // Format 0.5.0
             else continue;
             try {
