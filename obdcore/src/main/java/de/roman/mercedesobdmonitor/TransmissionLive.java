@@ -91,6 +91,10 @@ public final class TransmissionLive {
                 // keine Antwort auf einen der Befehle bei stehender Verbindung: Header-Zustand unbekannt
                 if (c.isConnected()) throw new HeaderNotRestored("keine Antwort (" + e.getMessage() + ")", e);
                 throw e;
+            } catch (Elm327Client.Refused e) {
+                // Adapter lehnt ATSH ab („?“) oder der Header blieb unbekannt: nach dem Neuaufbau wäre es wieder so –
+                // wie ein gescheiterter Rückweg behandeln (Getriebe live aus), sonst Neuaufbau alle 2 s (Review 01.12.2026)
+                throw new HeaderNotRestored("nicht bestätigt (" + e.getMessage() + ")", e);
             } finally {
                 if (!restored) drop.run();
             }

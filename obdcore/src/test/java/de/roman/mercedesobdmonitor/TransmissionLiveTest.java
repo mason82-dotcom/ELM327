@@ -92,6 +92,20 @@ public class TransmissionLiveTest {
     }
 
     @Test
+    public void rejectedHeaderSwitchesTransmissionLiveOff() throws Exception {
+        // Review 01.12.2026: „?“ auf ATSH7E1 war ein gewöhnlicher I/O-Fehler → Neuaufbau alle 2 s ohne Ende
+        elm.answers = c -> c.equals("ATSH7E1") ? "?" : c.equals("2130") ? DRIVE_ATH1 : "OK";
+        try {
+            poll();
+            fail("abgelehnter Header muss Getriebe live abschalten");
+        } catch (TransmissionLive.HeaderNotRestored expected) {
+            assertTrue(expected.getMessage().contains("nicht bestätigt"));
+        }
+        assertEquals(List.of("ATSH7E1"), elm.received);   // 21 30 nie gesendet
+        assertEquals(1, drops.get());
+    }
+
+    @Test
     public void lostConnectionIsNoHeaderFailure() throws Exception {
         elm.answers = c -> c.equals("2130") ? DRIVE_ATH1 : "OK";
         client.close();

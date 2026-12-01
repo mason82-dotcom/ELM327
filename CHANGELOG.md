@@ -2,6 +2,48 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
+## Version 1.16.6 (Monitor) / 0.24.6 (Dashboard): Gesamtprüfung des Codes
+
+Ergebnis einer Durchsicht des ganzen Projekts (Protokollkern, Sitzung/Dienst/Logging, Oberflächen) am 01.12.2026.
+Keine neuen Befehle; die Freigabeliste hielt jeder Prüfung stand.
+
+- **Dashboard nach Bildschirm aus/an:** Zeiger zeigten den Wert von vor dem Ausschalten (z. B. 3 000 U/min im Leerlauf),
+  bis ein neuer kam. Jetzt der aktuelle frische Wert der Sitzung oder „–“.
+- **Verlauf:** Ein einzelner gültiger Wert zwischen zwei Lücken (Adapter antwortet nur jedes zweite Mal) erscheint als
+  Punkt statt gar nicht.
+- **Tag/Nacht am Radio:** Der Wechsel (Licht an) baute das Dashboard neu auf und verwarf Fehlercodes, Mode 06,
+  HU/AU-Bericht und Verläufe. Jetzt wie beim Drehen ohne Neuaufbau.
+- **Fahrtenbuch:** Nach Drehen während des Einlesens landete das Ergebnis in der alten Ansicht. Die Logs werden jetzt
+  beim App-Start und nach jedem Trennen eingelesen, bevor die Rotation (20 Dateien) alte Logs löscht – vorher gingen
+  Fahrten verloren, wenn FAHRTEN lange nicht geöffnet wurde.
+- **CSV-Log:** Bei 200 MB geht es in einer neuen Datei weiter; nach einem Schreibfehler neuer Versuch nach 60 s. Vorher
+  hielt beides die Aufzeichnung bis „Neues Log“ an, und Fahrtenbuch/Trim-Verlauf fehlten alle späteren Fahrten.
+- **Diagnose-Ergebnis blieb erhalten:** Scheiterte nach einer fertigen Diagnose nur das Zurückstellen auf die
+  Live-Einstellung (z. B. Unterspannung direkt nach dem Starttest), wurde das fertige Ergebnis verworfen. Jetzt bleibt
+  es; die Verbindung wird neu aufgebaut.
+- **Getriebe live (ADR-008):** Lehnt der Adapter `ATSH7E1` ab („?“), baute die App alle 2 s neu auf. Jetzt wird das wie
+  ein gescheiterter Rückweg behandelt: Getriebe live bis „Trennen“ aus, die Kachel nennt den Grund.
+- **Verbindungsfehler beim Neuverbinden:** Ein alter Verbindungsversuch konnte eine gerade neu gestartete Sitzung
+  schließen und als inaktiv markieren.
+- **Fehlercodes mit Header:** Blieb die Header-Anzeige nach der Diagnose-Umschaltung an, fehlten vorhandene Codes.
+- **HU/AU-Check:** Bei unbekanntem Protokoll ging die CVN eines zweiten Steuergeräts verloren.
+- **ISO 9141/KWP:** „BUS INIT: ...OK“ galt als Busfehler (am C350 mit CAN ohne Bedeutung).
+- **Monitor-App:** Ein abgebrochener Berechtigungsdialog meldete fälschlich „ohne Berechtigung keine Verbindung“.
+- **Konsole:** Verwarf eine Diagnose die Verbindung, während die Live-Abfrage wartete, meldete diese zusätzlich einen
+  falschen „I/O“-Fehler und zählte ihn in der Statistik.
+- **Aufgeräumt (ohne Verhaltensänderung):** Aus `ObdSession` und `DashboardActivity` herausgelöst und jetzt erstmals
+  getestet: Betriebszustand und Spannungsbewertung (`OperatingState`, vor dem Umbau mit 75 010 Wertepaaren gegen den
+  alten Code verglichen), Protokoll im Klartext (`LinkPolicy`), Prüfplan-Ablage (`TestPlanStore`), Ablauf der
+  Warnungen mit Takt, Ton und „Ton aus“ (`WarningController`), Seitennavigation des Dashboards (`Page`),
+  Verlaufskurven (`TrendSpec`), Textzeilen, Zuordnung der Ergebnisse zu ihrer Seite (`ResultRouter`) und die
+  Statuszeile des Fuel-Trim-Tests (in allen 32 Fällen gegen den alten Code geprüft). 39 neue Tests.
+- **Neu: Kern gegen den echten Simulator** (`SimulatorIntegrationTest`): Verbindungsaufbau, Live-Werte, Fehlercodes,
+  HU/AU-Vorcheck, Mode 06, ATF und Getriebe live laufen ohne Android gegen den ELM327-Simulator, über `proxy.py` auch
+  mit Fehlercodes und Gang/ATF; ohne `ELM_SIM` übersprungen (Anleitung in tools/elm327-emulator).
+- **Neu: `proxy.py c350`:** spielt für die 14 am Auto aufgezeichneten PIDs die echten Antworten des C350 ab, mit
+  Motor- und Getriebesteuergerät wie am 19.11.2026 (teils das Getriebe zuerst). Der Simulator-Test prüft damit, dass
+  immer der Wert des Motors gilt (z. B. Kühlmittel 52 °C statt 51 °C vom Getriebe, 14,135 V statt 13,775 V).
+
 ## Version 1.16.5 (Monitor) / 0.24.5 (Dashboard): Messwertprüfung
 
 Ergebnis der Prüfung aller Messwerte gegen 47 269 Rohantworten des C350 (25.11.2026): Formeln und Quelle stimmen; zwölf

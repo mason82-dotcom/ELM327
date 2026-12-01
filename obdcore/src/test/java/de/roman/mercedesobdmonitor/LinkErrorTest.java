@@ -33,6 +33,13 @@ public class LinkErrorTest {
         assertFalse(ObdParser.isLinkError(null));
     }
 
+    @Test public void successfulBusInitIsNoLinkError() {
+        // ISO 9141/KWP: erste Anfrage nach der Protokollsuche (Review 01.12.2026)
+        assertFalse(ObdParser.isLinkError("BUS INIT: ...OK\r41 0C 1A F8"));
+        assertFalse(ObdParser.isLinkError("BUS INIT: OK\r41 0C 1A F8"));
+        assertTrue(ObdParser.isLinkError("BUS INIT: ...ERROR"));
+    }
+
     private static final class Transport implements InspectionReader.Transport {
         final Map<String, String> answers = new HashMap<>();
 

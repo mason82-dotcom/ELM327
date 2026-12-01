@@ -14,14 +14,15 @@
         android:supportsRtl="true"
         android:theme="@style/DashboardTheme">
         <!-- Querformat bevorzugt (Halterung im Auto), Hochformat wird ebenso unterstützt.
-             configChanges: Drehen baut die Activity nicht neu auf; die Verbindung läuft ohnehin im ObdService. -->
+             configChanges: Drehen baut die Activity nicht neu auf; die Verbindung läuft ohnehin im ObdService.
+             uiMode: Tag/Nacht am Radio (Licht an) würde sonst neu erzeugen und Ergebnisse/Verläufe verwerfen. -->
         <!-- Zurück-Geste auf Unterseiten über OnBackInvokedCallback (Android 13+; ohne Flag erst ab 16) -->
         <activity
             android:enableOnBackInvokedCallback="true"
             tools:targetApi="33"
             android:name=".DashboardActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

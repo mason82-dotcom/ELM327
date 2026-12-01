@@ -18,8 +18,10 @@ import java.util.Locale;
  * Eine Datei läuft vom ersten Messwert bis {@link #close()} („Neues Log“). Gepuffert
  * geschrieben und spätestens alle {@code flushIntervalMs} auf die Platte gebracht –
  * beendet Android den Prozess, fehlen höchstens die letzten Sekunden. Ältere Dateien
- * werden bis auf {@code keepFiles} gelöscht. Bei Größenlimit oder Schreibfehler hält
- * die Aufzeichnung an, bis ein neues Log begonnen wird. Thread-safe.
+ * werden bis auf {@code keepFiles} gelöscht. Beim Größenlimit geht es in einer neuen Datei weiter; nach einem
+ * Schreibfehler ruht die Aufzeichnung {@link #RETRY_MS} und versucht es dann mit einer neuen Datei (vorher hielt
+ * beides bis „Neues Log“ an – Fahrtenbuch und Trim-Verlauf verloren alle späteren Fahrten, Review 01.12.2026).
+ * Thread-safe.
  */
 public final class CsvLogWriter {
     public enum Result {
@@ -27,11 +29,11 @@ public final class CsvLogWriter {
         WRITTEN,
         /** Neue Datei begonnen und Zeile geschrieben. */
         STARTED,
-        /** Größenlimit erreicht; Aufzeichnung angehalten. */
+        /** Größenlimit erreicht; Zeile steht schon in einer neuen Datei. */
         LIMIT_REACHED,
-        /** Schreibfehler; Aufzeichnung angehalten ({@link #lastError()}). */
+        /** Schreibfehler; Aufzeichnung ruht bis zum nächsten Versuch ({@link #lastError()}). */
         FAILED,
-        /** Aufzeichnung ist angehalten; Zeile verworfen. */
+        /** Aufzeichnung ruht nach einem Fehler; Zeile verworfen. */
         STOPPED
     }
 
@@ -45,6 +47,9 @@ public final class CsvLogWriter {
             this.bytes = bytes;
         }
     }
+
+    /** Wartezeit nach einem Schreibfehler bis zum nächsten Versuch mit einer neuen Datei. */
+    public static final long RETRY_MS = 60_000;
 
     public static final String HEADER = "timestamp;pid;name;value;unit;latency_ms;raw";
     static final String PREFIX = "Mercedes_OBD2_Monitor_";
@@ -61,6 +66,7 @@ public final class CsvLogWriter {
     private long rows;
     private long lastFlush;
     private boolean stopped;
+    private long retryAt;
     private String lastError;
 
     public CsvLogWriter(long maxBytes, int keepFiles, long flushIntervalMs) {
@@ -79,18 +85,25 @@ public final class CsvLogWriter {
      * @param elapsedMs monotone Zeit für das Flush-Intervall
      */
     public synchronized Result append(String row, long wallMs, long elapsedMs) {
-        if (stopped) return Result.STOPPED;
+        if (stopped) {
+            if (elapsedMs < retryAt) return Result.STOPPED;
+            stopped = false;           // neuer Versuch mit einer neuen Datei
+            closeQuietly();
+            file = null;
+        }
         boolean started = false;
+        boolean rotated = false;
         try {
             if (out == null) {
                 open(wallMs, elapsedMs);
                 started = true;
             }
             byte[] line = (row + "\n").getBytes(StandardCharsets.UTF_8);
-            if (bytes + line.length > maxBytes) {
-                stopped = true;
+            // Eine Zeile, die nicht einmal in eine leere Datei passt, wird trotzdem geschrieben (keine Endlosschleife).
+            if (bytes + line.length > maxBytes && rows > 0) {
                 closeQuietly();
-                return Result.LIMIT_REACHED;
+                open(wallMs, elapsedMs);
+                rotated = true;
             }
             out.write(row);
             out.write('\n');
@@ -100,10 +113,11 @@ public final class CsvLogWriter {
                 out.flush();
                 lastFlush = elapsedMs;
             }
-            return started ? Result.STARTED : Result.WRITTEN;
+            return rotated ? Result.LIMIT_REACHED : started ? Result.STARTED : Result.WRITTEN;
         } catch (IOException | RuntimeException e) {
             lastError = e.getMessage() == null ? e.toString() : e.getMessage();
             stopped = true;
+            retryAt = elapsedMs + RETRY_MS;
             closeQuietly();
             return Result.FAILED;
         }

@@ -61,9 +61,9 @@ public final class CsvLogger {
         switch (writer.append(row, epochMs, SystemClock.elapsedRealtime())) {
             case STARTED -> notice.post("CSV-Log: " + writer.currentFile());
             case LIMIT_REACHED -> notice.post("CSV-Log hat " + (MAX_BYTES / (1024 * 1024))
-                    + " MB erreicht – Aufzeichnung angehalten. „Neues Log“ beginnt eine neue Datei.");
+                    + " MB erreicht – weiter in " + writer.currentFile());
             case FAILED -> notice.post("CSV-Log-Fehler: " + writer.lastError()
-                    + " – Aufzeichnung angehalten. „Neues Log“ versucht es erneut.");
+                    + " – neuer Versuch in " + (CsvLogWriter.RETRY_MS / 1000) + " s (oder „Neues Log“).");
             default -> { }
         }
     }

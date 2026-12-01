@@ -63,6 +63,30 @@ public final class LinkPolicy {
         return cmds;
     }
 
+    /**
+     * Protokoll im Klartext aus {@code ATDP} und {@code ATDPN}, z. B. „ISO 15765-4 CAN 11 bit / 500 kbit/s (ELM 6)“
+     * (aus ObdSession herausgelöst, Refactoring 01.12.2026).
+     */
+    public static String describeProtocol(String dp, String dpn) {
+        String code = dpn == null ? "" : dpn.trim().toUpperCase(Locale.US);
+        if (code.startsWith("A")) code = code.substring(1);
+        String decoded = switch (code) {
+            case "1" -> "SAE J1850 PWM";
+            case "2" -> "SAE J1850 VPW";
+            case "3" -> "ISO 9141-2";
+            case "4" -> "ISO 14230-4 KWP (5-baud)";
+            case "5" -> "ISO 14230-4 KWP (fast init)";
+            case "6" -> "ISO 15765-4 CAN 11 bit / 500 kbit/s";
+            case "7" -> "ISO 15765-4 CAN 29 bit / 500 kbit/s";
+            case "8" -> "ISO 15765-4 CAN 11 bit / 250 kbit/s";
+            case "9" -> "ISO 15765-4 CAN 29 bit / 250 kbit/s";
+            default -> "";
+        };
+        if (!decoded.isEmpty()) return decoded + " (ELM " + code + ")";
+        if (dp != null && !dp.isBlank()) return dp + (code.isEmpty() ? "" : " (" + code + ")");
+        return code.isEmpty() ? "Unbekannt" : "ELM-Protokoll " + code;
+    }
+
     /** ISO 15765-4 mit 11-bit-Kennungen (ATDPN 6 oder 8, optional mit „A“). */
     public static boolean isCan11Bit(String dpn) {
         String sp = protocolSelect(dpn);

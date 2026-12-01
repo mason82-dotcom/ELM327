@@ -109,8 +109,8 @@ public final class ObdSession {
         }
     }
 
-    private static final String FUEL_BUTTON = "Fuel-Trim-Test";
-    private static final String FUEL_READY = "Fuel-Trim-Test: bereit";
+    private static final String FUEL_BUTTON = FuelTrimTest.BUTTON;
+    private static final String FUEL_READY = FuelTrimTest.READY;
     private static final String WARMUP_BUTTON = "Warmlauf-Check";
     private static final String WARMUP_READY = "Warmlauf-Check: bereit";
     /** 01 41 nur jeden n-ten Polling-Zyklus lesen (ändert sich langsam). */
@@ -194,24 +194,32 @@ public final class ObdSession {
 
     // ---------------------------------------------------------------- Warnungen (Main-Thread)
 
-    private final LiveWarnings liveWarnings = new LiveWarnings();
-    private final WarningAlerts warningAlerts = new WarningAlerts();
-    private boolean warningsEnabled;
     private volatile boolean transmissionLive;
-    private LiveWarnings.Warning currentWarning;
-    private boolean currentCanMute;
     private android.media.ToneGenerator tone;
-    private final Runnable warningTick = this::evaluateWarnings;
+    private final WarningController warnings = new WarningController(new WarningController.Host() {
+        @Override public void schedule(Runnable tick, long delayMs) { ui.postDelayed(tick, delayMs); }
+        @Override public void cancel(Runnable tick) { ui.removeCallbacks(tick); }
+        @Override public void beep() { ObdSession.this.beep(); }
+        @Override public void releaseTone() {
+            if (tone != null) {
+                tone.release();
+                tone = null;
+            }
+        }
+        @Override public void show(LiveWarnings.Warning w, boolean canMute) {
+            if (listener != null) listener.onWarning(w, canMute);
+        }
+        @Override public void log(String line) { append(line); }
+        @Override public boolean sessionActive() { return active; }
+        @Override public long now() { return SystemClock.elapsedRealtime(); }
+    });
 
     /**
      * Kühlmittel-/Bordnetzwarnungen mit Ton einschalten (Dashboard). Die Auswertung läuft in der Sitzung und damit
      * auch, solange eine andere App (Navigation) im Vordergrund ist; der Ton kommt dann aus dem Dienst.
      */
     public void setWarningsEnabled(boolean enabled) {
-        if (warningsEnabled == enabled) return;
-        warningsEnabled = enabled;
-        if (!enabled) resetWarnings();
-        else if (active) evaluateWarnings();   // Sitzung lief schon (z. B. vom Radiostart)
+        warnings.setEnabled(enabled);   // lief die Sitzung schon (z. B. vom Radiostart), startet der Takt sofort
     }
 
     /**
@@ -232,51 +240,16 @@ public final class ObdSession {
     }
 
     public LiveWarnings.Warning currentWarning() {
-        return currentWarning;
+        return warnings.current();
     }
 
     public boolean warningCanMute() {
-        return currentCanMute;
+        return warnings.canMute();
     }
 
     /** „Ton aus“ für die aktuelle Meldung. */
     public void silenceWarning() {
-        warningAlerts.silence();
-        publishWarning(currentWarning, warningAlerts.canMute(currentWarning));
-    }
-
-    private void evaluateWarnings() {
-        ui.removeCallbacks(warningTick);
-        if (!warningsEnabled) return;
-        long now = SystemClock.elapsedRealtime();
-        LiveWarnings.Warning w = liveWarnings.evaluate(now);
-        if (warningAlerts.update(w, now)) beep();
-        publishWarning(w, warningAlerts.canMute(w));
-        if (active) ui.postDelayed(warningTick, 1000);
-    }
-
-    private void publishWarning(LiveWarnings.Warning w, boolean canMute) {
-        boolean same = w == null ? currentWarning == null
-                : currentWarning != null && w.text.equals(currentWarning.text) && w.level == currentWarning.level;
-        if (same && canMute == currentCanMute) return;
-        boolean levelChanged = w != null && (currentWarning == null || w.level != currentWarning.level
-                || !w.key.equals(currentWarning.key));
-        currentWarning = w;
-        currentCanMute = canMute;
-        if (listener != null) listener.onWarning(w, canMute);
-        if (levelChanged) append("Warnung: " + w.text);   // Konsole/Log nur bei neuer Ursache oder Stufe
-    }
-
-    /** Neue Verbindung oder Trennen: keine Meldung aus der alten Sitzung übernehmen. */
-    private void resetWarnings() {
-        ui.removeCallbacks(warningTick);
-        liveWarnings.reset();
-        warningAlerts.reset();
-        publishWarning(null, false);
-        if (tone != null) {
-            tone.release();
-            tone = null;
-        }
+        warnings.silence();
     }
 
     private void beep() {
@@ -301,7 +274,7 @@ public final class ObdSession {
         listener = l;
         if (l == null) return;
         l.render(state);
-        l.onWarning(currentWarning, currentCanMute);
+        l.onWarning(warnings.current(), warnings.canMute());
         for (Pending d : pendingDialogs) {
             if (d.op != null) l.onResult(d.op, d.title, d.message);
             else l.onDialog(d.title, d.message);
@@ -369,8 +342,8 @@ public final class ObdSession {
         // Status vor „aktiv“ setzen, damit die Benachrichtigung nicht kurz „Getrennt“ zeigt.
         showStatusForConnection(session, "Verbinde mit " + target(host, port, transport) + " …");
         setActive(true);
-        resetWarnings();
-        evaluateWarnings();   // startet den Sekundentakt der Warnungen
+        warnings.reset();
+        warnings.evaluate();   // startet den Sekundentakt der Warnungen
 
         io.execute(() -> connectAndStart(session, host, port, transport));
         return true;
@@ -439,7 +412,7 @@ public final class ObdSession {
         if (reason != null) append(reason);
         append("Verbindung getrennt");
         replaceTransport(null);   // laufenden Bluetooth-Aufbau abbrechen (Review)
-        resetWarnings();
+        warnings.reset();
         closeClient();
         csv.flush();
         setActive(false);
@@ -469,7 +442,7 @@ public final class ObdSession {
             detectPids(session);
             String dp = ElmText.clean(command(session, "ATDP", 1800).raw);
             String dpn = ElmText.clean(command(session, "ATDPN", 1800).raw);
-            protocol = describeProtocol(dp, dpn);
+            protocol = LinkPolicy.describeProtocol(dp, dpn);
             protocolIsCan = ObdParser.isCanProtocol(dpn);
             protocolNumber = dpn;
             // 11-bit-CAN: headers on, so the engine's answer (7E8) wins over the transmission's (7E9).
@@ -492,9 +465,15 @@ public final class ObdSession {
             append("Verbindungsfehler: " + e.getMessage());
             showStatusForConnection(session, "Verbindung fehlgeschlagen");
             invalidateAllLive(session);
-            closeClient();
+            // Prüfen und Beenden unter demselben Lock wie der Sitzungswechsel in start(): verbindet der Benutzer
+            // genau jetzt neu, darf dieser alte Thread den neuen Client nicht schließen und die neue Sitzung nicht
+            // inaktiv setzen (Review 01.12.2026).
+            synchronized (this) {
+                if (session != sessionGeneration.get()) return;
+                closeClient();
+                setActive(false);
+            }
             updateStats();
-            setActive(false);
         }
     }
 
@@ -562,10 +541,7 @@ public final class ObdSession {
 
     /** Main-Thread. */
     private void notifyInvalid(int pid) {
-        if (warningsEnabled) {
-            liveWarnings.onInvalid(pid);
-            evaluateWarnings();   // ungültige Daten nehmen eine Meldung sofort weg
-        }
+        warnings.onInvalid(pid);   // ungültige Daten nehmen eine Meldung sofort weg
         if (listener != null) {
             listener.onPidValue(pid, INVALID_TEXT);
             listener.onPidInvalid(pid);
@@ -652,8 +628,10 @@ public final class ObdSession {
                     updateStats();
                     continue;
                 } catch (IOException e) {
-                    // Nach „Trennen“/neuer Session ist der Socketabbruch erwartet, kein Fehler.
-                    if (userDisconnect || session != sessionGeneration.get()) break;
+                    // Nach „Trennen“/neuer Session ist der Socketabbruch erwartet, kein Fehler. Ebenso, wenn eine
+                    // Diagnose die Verbindung verworfen hat, während dieser Thread an der Sperre des Clients wartete:
+                    // sie hat den Grund schon gemeldet (Review 01.12.2026).
+                    if (userDisconnect || session != sessionGeneration.get() || client != c) break;
                     ioErrors.incrementAndGet();
                     append("I/O: " + e.getMessage());
                     cancelFuelTrimForConnectionLoss("Verbindungsfehler");
@@ -706,7 +684,7 @@ public final class ObdSession {
                 if (state.latencies.size() >= LATENCY_POINTS) state.latencies.removeFirst();
                 state.latencies.addLast(latency);
             }
-            if (warningsEnabled) liveWarnings.onSample(pid.pid, value, SystemClock.elapsedRealtime());
+            warnings.onSample(pid.pid, value);
             if (listener != null) {
                 listener.onPidValue(pid.pid, text);
                 listener.onPidSample(pid.pid, value);
@@ -1106,15 +1084,30 @@ public final class ObdSession {
             String report;
             boolean canceled;
             long completionToken;
+            IOException restoreFailed = null;
             try {
                 synchronized (c) {
                     enterDiagnosis(c);
                     try {
                         report = job.run(c);
                     } finally {
-                        // also after a parser error; an I/O error here drops the connection like any other
-                        if (c.isConnected()) leaveDiagnosis(c);
+                        // Auch nach einem Parserfehler. Scheitert nur das Zurückstellen (ATH1, z. B. Unterspannung
+                        // direkt nach dem Starttest), bleibt das fertige Ergebnis gültig; die Verbindung wird
+                        // verworfen und beim Neuaufbau ohnehin richtig eingestellt (Review 01.12.2026).
+                        if (c.isConnected()) {
+                            try {
+                                leaveDiagnosis(c);
+                            } catch (IOException e) {
+                                restoreFailed = e;
+                            }
+                        }
                     }
+                }
+                if (restoreFailed != null) {
+                    if (!dtcAbortRequested) ioErrors.incrementAndGet();
+                    append(title + ": Live-Einstellung nicht bestätigt (" + restoreFailed.getMessage()
+                            + ") · Verbindung wird neu aufgebaut");
+                    closeClientIfCurrent(c);
                 }
                 // Review #35–#37: Ab hier ist das Ergebnis vollständig; STOP kommt zu spät und verwirft es nicht.
                 synchronized (ObdSession.this) {
@@ -1135,6 +1128,8 @@ public final class ObdSession {
             } catch (RuntimeException e) {
                 if (!dtcAbortRequested) parserErrors.incrementAndGet();
                 report = title + " fehlgeschlagen (Auswertung):\n" + e;
+                // Header nicht zurückgestellt: mit Diagnose-Headern weiterpollen hieße falsche Zuordnung → neu aufbauen
+                if (restoreFailed != null) closeClientIfCurrent(c);
             } finally {
                 // Synchronisation mit cancelDtcScan: kein Abbruch nach Abschluss und
                 // keine neue Diagnose, bevor der alte Auftrag den Adapter freigegeben hat.
@@ -1253,29 +1248,11 @@ public final class ObdSession {
 
     private void updatePassiveDiagnostics(int session) {
         if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return;
-        Double rpmValue = latestValues.get(0x0C);
-        Double voltageValue = latestValues.get(0x42);
-
-        final boolean koeo = rpmValue != null && rpmValue < 100.0;
-        final boolean koer = rpmValue != null && rpmValue >= 300.0;
-
-        final String stateText;
-        final int stateColor;
-        if (koeo) {
-            stateText = "Betriebszustand: KOEO · Zündung an / Motor aus";
-            stateColor = Color.rgb(255, 193, 7);
-        } else if (koer) {
-            stateText = "Betriebszustand: KOER · Motor läuft";
-            stateColor = Color.rgb(129, 199, 132);
-        } else if (rpmValue == null) {
-            stateText = "Betriebszustand: noch keine Drehzahlinformation";
-            stateColor = Color.LTGRAY;
-        } else {
-            stateText = "Betriebszustand: Startphase / unklar";
-            stateColor = Color.LTGRAY;
-        }
-
-        final String voltageText = evaluateVoltage(voltageValue, koeo, koer);
+        OperatingState op = OperatingState.of(latestValues.get(0x0C));
+        final boolean koeo = op.koeo;
+        final String stateText = op.text;
+        final int stateColor = op.color;
+        final String voltageText = op.voltageText(latestValues.get(0x42));
 
         FuelTrimTest.Update testUpdate = fuelTrimTest.tick(
                 latestValues, latestSequences, SystemClock.elapsedRealtime());
@@ -1292,21 +1269,9 @@ public final class ObdSession {
             state.koeo = koeo;
             if (warmupText != null && warmupCheck.isRunning()) state.warmupStatus = warmupText;
 
-            if (koeo) {
-                state.fuelStatus = "Fuel-Trim-Test: Motor aus · STFT/Soll-Lambda derzeit nicht bewerten";
-            } else if (showTest) {
-                state.fuelStatus = "Fuel-Trim-Test: " + testUpdate.status;
-            } else {
-                state.fuelStatus = FUEL_READY;
-            }
-            if (testUpdate.failed) {
-                state.fuelButton = FUEL_BUTTON;
-                state.fuelStatus = "Fuel-Trim-Test: " + testUpdate.status;
-            }
-            if (testUpdate.completed && testUpdate.report != null) {
-                state.fuelButton = FUEL_BUTTON;
-                state.fuelStatus = "Fuel-Trim-Test: abgeschlossen";
-            }
+            FuelTrimTest.Display fuel = FuelTrimTest.display(koeo, showTest, testUpdate);
+            if (fuel.button != null) state.fuelButton = fuel.button;
+            state.fuelStatus = fuel.status;
             if (listener != null) {
                 listener.onPassive(state);
                 listener.onFuelTest(state.fuelButton, state.fuelStatus);
@@ -1362,53 +1327,6 @@ public final class ObdSession {
             append("Warmlauf-Check beendet");
             showDialog("Warmlauf-Auswertung", report);
         }
-    }
-
-    private static String evaluateVoltage(Double voltage, boolean koeo, boolean koer) {
-        if (voltage == null || Double.isNaN(voltage)) {
-            return "Spannungsbewertung: noch kein PID-0142-Wert";
-        }
-
-        if (koeo) {
-            if (voltage < 11.8) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · sehr niedrig unter Zündungslast · Batterie an den Polen prüfen",
-                        voltage);
-            }
-            if (voltage < 12.2) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · niedrig unter Zündungslast · Batteriezustand prüfen",
-                        voltage);
-            }
-            if (voltage < 12.5) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · mäßig unter Zündungslast",
-                        voltage);
-            }
-            return String.format(Locale.GERMANY,
-                    "Spannungsbewertung: %.3f V · unter Zündungslast plausibel",
-                    voltage);
-        }
-
-        if (koer) {
-            if (voltage < 13.2) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · Ladespannung auffällig niedrig",
-                        voltage);
-            }
-            if (voltage <= EngineAnalysis.CHARGE_MAX_NORMAL) {
-                return String.format(Locale.GERMANY,
-                        "Spannungsbewertung: %.3f V · Ladespannung plausibel",
-                        voltage);
-            }
-            return String.format(Locale.GERMANY,
-                    "Spannungsbewertung: %.3f V · Ladespannung auffällig hoch",
-                    voltage);
-        }
-
-        return String.format(Locale.GERMANY,
-                "Spannungsbewertung: %.3f V · Betriebszustand noch unklar",
-                voltage);
     }
 
     private void cancelFuelTrimForConnectionLoss(String reason) {
@@ -1573,26 +1491,6 @@ public final class ObdSession {
             }
         }
         return out;
-    }
-
-    private static String describeProtocol(String dp, String dpn) {
-        String code = dpn == null ? "" : dpn.trim().toUpperCase(Locale.US);
-        if (code.startsWith("A")) code = code.substring(1);
-        String decoded = switch (code) {
-            case "1" -> "SAE J1850 PWM";
-            case "2" -> "SAE J1850 VPW";
-            case "3" -> "ISO 9141-2";
-            case "4" -> "ISO 14230-4 KWP (5-baud)";
-            case "5" -> "ISO 14230-4 KWP (fast init)";
-            case "6" -> "ISO 15765-4 CAN 11 bit / 500 kbit/s";
-            case "7" -> "ISO 15765-4 CAN 29 bit / 500 kbit/s";
-            case "8" -> "ISO 15765-4 CAN 11 bit / 250 kbit/s";
-            case "9" -> "ISO 15765-4 CAN 29 bit / 250 kbit/s";
-            default -> "";
-        };
-        if (!decoded.isEmpty()) return decoded + " (ELM " + code + ")";
-        if (dp != null && !dp.isBlank()) return dp + (code.isEmpty() ? "" : " (" + code + ")");
-        return code.isEmpty() ? "Unbekannt" : "ELM-Protokoll " + code;
     }
 
     private synchronized void installClientForSession(Elm327Client candidate, int session) throws IOException {
@@ -1770,25 +1668,11 @@ public final class ObdSession {
 
     // ------------------------------------------------------------------ Prüfplan
 
-    private final TestPlan testPlan = new TestPlan();
-    private java.io.File testPlanFile;
+    private final TestPlanStore testPlan = new TestPlanStore(this::append);
 
     /** Prüfplan aus dem App-Speicher laden (einmal je App-Start); danach speichert jedes Ergebnis mit. */
     public void attachTestPlan(Context context) {
-        java.io.File f = new java.io.File(context.getApplicationContext().getFilesDir(), "pruefplan.txt");
-        synchronized (testPlan) {
-            if (f.equals(testPlanFile)) return;
-            testPlanFile = f;
-            testPlan.clear();
-            if (f.isFile()) {
-                try {
-                    String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-                    for (TestPlan.Record r : TestPlan.parse(text).records()) testPlan.record(r);
-                } catch (IOException e) {
-                    append("Prüfplan nicht lesbar: " + e.getMessage());
-                }
-            }
-        }
+        testPlan.attach(context.getApplicationContext().getFilesDir());
     }
 
     private void recordForPlan(Op op, String message) {
@@ -1797,47 +1681,25 @@ public final class ObdSession {
         long now = SystemClock.elapsedRealtime();
         Double coolant = LiveValues.fresh(latestValues, latestAt, 0x05, now, this::maxAgeMs);
         Double rpm = LiveValues.fresh(latestValues, latestAt, 0x0C, now, this::maxAgeMs);
-        synchronized (testPlan) {
-            testPlan.record(new TestPlan.Record(op, System.currentTimeMillis(), coolant == null ? Double.NaN : coolant,
-                    rpm == null ? Double.NaN : rpm, message));
-            saveTestPlan();
-        }
-    }
-
-    private void saveTestPlan() {
-        if (testPlanFile == null) return;
-        try {
-            java.nio.file.Files.write(testPlanFile.toPath(), testPlan.serialize().getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            append("Prüfplan nicht gespeichert: " + e.getMessage());
-        }
+        testPlan.record(new TestPlan.Record(op, System.currentTimeMillis(), coolant == null ? Double.NaN : coolant,
+                rpm == null ? Double.NaN : rpm, message));
     }
 
     public String testPlanChecklist() {
-        synchronized (testPlan) {
-            return testPlan.checklist();
-        }
+        return testPlan.checklist();
     }
 
     public int testPlanSize() {
-        synchronized (testPlan) {
-            return testPlan.records().size();
-        }
+        return testPlan.size();
     }
 
     public void clearTestPlan() {
-        synchronized (testPlan) {
-            testPlan.clear();
-            saveTestPlan();
-        }
+        testPlan.clear();
     }
 
     /** Teilen-Dialog mit dem vollständigen Prüfplan-Bericht als Text. */
     public android.content.Intent testPlanShareIntent(String appVersion) {
-        String text;
-        synchronized (testPlan) {
-            text = testPlan.report(java.time.ZoneId.systemDefault(), appVersion);
-        }
+        String text = testPlan.report(java.time.ZoneId.systemDefault(), appVersion);
         android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(android.content.Intent.EXTRA_SUBJECT, "Prüfplan C350 (OBD)")
                 .putExtra(android.content.Intent.EXTRA_TEXT, text);

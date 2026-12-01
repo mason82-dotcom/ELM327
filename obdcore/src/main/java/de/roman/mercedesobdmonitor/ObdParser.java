@@ -18,6 +18,7 @@ public final class ObdParser {
     private static final Pattern ISO_TP_LENGTH = Pattern.compile("[0-9A-F]{3}");
     private static final Pattern ISO_TP_SEGMENT = Pattern.compile("[0-9A-F]:[0-9A-F]*");
     /** 11-bit-Antwortkennung 7E8–7EF + Single-Frame-PCI 01–07 (ATH1, ATS0), z. B. „7E803410C0EE7“. */
+    private static final Pattern BUS_INIT_OK = Pattern.compile("BUS INIT:?[\\s.]*OK");
     private static final Pattern CAN_SINGLE_FRAME = Pattern.compile("^(7E[89A-F])0([1-7])([0-9A-F]*)$");
     /** Mit Header (ATH1): ISO-TP-Erstrahmen „7E9 10 18 …“ (Länge 12 bit) und Folgerahmen „7E9 21 …“. */
     private static final Pattern CAN_FIRST_FRAME = Pattern.compile("^(7E[89A-F])1([0-9A-F]{3})([0-9A-F]*)$");
@@ -119,7 +120,9 @@ public final class ObdParser {
     public static boolean isLinkError(String raw) {
         if (raw == null) return false;
         String u = raw.toUpperCase(Locale.US);
-        return u.contains("UNABLE TO CONNECT") || u.contains("BUS ERROR") || u.contains("BUS INIT")
+        // „BUS INIT: ...OK“ meldet eine erfolgreiche Initialisierung (ISO 9141/KWP), nur „…ERROR“ ist ein Fehler
+        boolean busInitFailed = u.contains("BUS INIT") && !BUS_INIT_OK.matcher(u).find();
+        return u.contains("UNABLE TO CONNECT") || u.contains("BUS ERROR") || busInitFailed
                 || u.contains("CAN ERROR") || u.contains("FB ERROR") || u.contains("DATA ERROR")
                 || u.contains("BUFFER FULL") || u.contains("STOPPED") || u.contains("RX ERROR")
                 || u.contains("LV RESET") || u.contains("ACT ALERT") || ELM_ERR.matcher(u).find();
@@ -148,7 +151,9 @@ public final class ObdParser {
     public static boolean hasDtcResponse(String raw, int responseMode, Boolean can) {
         if (raw == null) return false;
         String marker = String.format(Locale.US, "%02X", responseMode & 0xFF);
-        List<String> lines = normalizedLines(raw);
+        // Header abtrennen wie alle übrigen Parser: bleibt ATH1 nach einem unbestätigten ATH0 an, fehlten sonst
+        // vorhandene Codes („7E8 04 43 01 01 71“ → keine) – Review 01.12.2026
+        List<String> lines = payloadLines(raw);
         boolean isCan = can != null ? can : looksLikeCan(lines, marker);
         for (String msg : isCan ? assembleCanMessages(lines) : legacyFrames(lines, marker)) {
             if (msg.startsWith(marker)) return true;
@@ -179,7 +184,9 @@ public final class ObdParser {
         List<String> out = new ArrayList<>();
         if (raw == null) return out;
         String marker = String.format(Locale.US, "%02X", responseMode & 0xFF);
-        List<String> lines = normalizedLines(raw);
+        // Header abtrennen wie alle übrigen Parser: bleibt ATH1 nach einem unbestätigten ATH0 an, fehlten sonst
+        // vorhandene Codes („7E8 04 43 01 01 71“ → keine) – Review 01.12.2026
+        List<String> lines = payloadLines(raw);
         boolean isCan = can != null ? can : looksLikeCan(lines, marker);
 
         for (String msg : isCan ? assembleCanMessages(lines) : legacyFrames(lines, marker)) {
