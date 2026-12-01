@@ -40,6 +40,9 @@ Keine neuen Befehle; die Freigabeliste hielt jeder Prüfung stand.
 - **Neu: Kern gegen den echten Simulator** (`SimulatorIntegrationTest`): Verbindungsaufbau, Live-Werte, Fehlercodes,
   HU/AU-Vorcheck, Mode 06, ATF und Getriebe live laufen ohne Android gegen den ELM327-Simulator, über `proxy.py` auch
   mit Fehlercodes und Gang/ATF; ohne `ELM_SIM` übersprungen (Anleitung in tools/elm327-emulator).
+- **Neu: `proxy.py c350`:** spielt für die 14 am Auto aufgezeichneten PIDs die echten Antworten des C350 ab, mit
+  Motor- und Getriebesteuergerät wie am 19.11.2026 (teils das Getriebe zuerst). Der Simulator-Test prüft damit, dass
+  immer der Wert des Motors gilt (z. B. Kühlmittel 52 °C statt 51 °C vom Getriebe, 14,135 V statt 13,775 V).
 
 ## Version 1.16.5 (Monitor) / 0.24.5 (Dashboard): Messwertprüfung
 

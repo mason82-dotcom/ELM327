@@ -104,6 +104,7 @@ python3 tools/elm327-emulator/proxy.py weak,slow    # Modi lassen sich kombinier
 | `dtc` | Fehlerspeicher 03: statt „keine“ P0171 und P0302 | Erklärungen, M272-Hinweise |
 | `slow` / `slow=1.5` | jede Antwort 0,7 s (bzw. 1,5 s) später | Ladezustände, Abfragetakt |
 | `atf` / `atf=135` | Getriebe `21 30` → Antwort der Fahrt vom 21.11. (D, Gang 2→3) mit ATF 125 °C (bzw. 135 °C), mit oder ohne CAN-Header wie in der App eingestellt; der Simulator selbst antwortet NO DATA | Gang/ATF live, ATF-Warnung (ADR-008) |
+| `c350` | Mode 01 → echte Antworten des C350 aus dem Log vom 19.11.2026 (`obdcore/src/test/resources`), je Verbindung in Log-Reihenfolge, mit beiden Steuergeräten (7E8 Motor, 7E9 Getriebe – teils das Getriebe zuerst), mit oder ohne CAN-Header wie in der App eingestellt. Nur die 14 PIDs aus dem Log; Unterstützungs-Bitmaps und alles andere weiter vom Simulator (echte Bitmaps des Autos liegen nicht vor) | Auswahl der Motorantwort bei zwei Steuergeräten, echte Werte im Dashboard |
 
 Andere Adressen mit `--listen host:port` und `--upstream host:port`. Anfragen der App gehen unverändert durch;
 `--log datei` schreibt jede Anfrage als eigene Zeile mit Zeitstempel mit (die UI-Tests prüfen damit, dass gesperrte
@@ -123,13 +124,13 @@ python -m elm -n 35000 -i 127.0.0.1 -s car -b /dev/null &
 ELM_SIM=127.0.0.1:35000 ./gradlew :obdcore:testDebugUnitTest --rerun --tests '*SimulatorIntegrationTest'
 
 # zusätzlich Fehlercodes und Gang/ATF über den Proxy; --log belegt, dass gesperrte Befehle nie ankommen
-python3 tools/elm327-emulator/proxy.py dtc,atf --listen 127.0.0.1:35010 --upstream 127.0.0.1:35000 --log /tmp/req.log &
-ELM_SIM=127.0.0.1:35010 ELM_SIM_MODES=dtc,atf ./gradlew :obdcore:testDebugUnitTest --rerun --tests '*SimulatorIntegrationTest'
+python3 tools/elm327-emulator/proxy.py dtc,atf,c350 --listen 127.0.0.1:35010 --upstream 127.0.0.1:35000 --log /tmp/req.log &
+ELM_SIM=127.0.0.1:35010 ELM_SIM_MODES=dtc,atf,c350 ./gradlew :obdcore:testDebugUnitTest --rerun --tests '*SimulatorIntegrationTest'
 ```
 
 `--rerun` ist nötig: Gradle wertet Umgebungsvariablen nicht als Eingabe und meldet sonst das zwischengespeicherte
 Ergebnis. Der Simulator wechselt die FIN bei jeder Abfrage; der Test prüft deshalb nur eine gültige 17-stellige FIN.
-Erster Lauf (01.12.2026): 7 von 7 direkt, 8 von 8 über den Proxy (97 Anfragen, kein gesperrter Befehl im Log).
+Lauf vom 01.12.2026: 7 von 7 direkt; über den Proxy mit `dtc,atf,c350` 8 von 8 (175 Anfragen, kein gesperrter Befehl im Log).
 
 ## Bekannte Schwäche des Emulators
 
