@@ -658,8 +658,10 @@ public final class ObdSession {
                     updateStats();
                     continue;
                 } catch (IOException e) {
-                    // Nach „Trennen“/neuer Session ist der Socketabbruch erwartet, kein Fehler.
-                    if (userDisconnect || session != sessionGeneration.get()) break;
+                    // Nach „Trennen“/neuer Session ist der Socketabbruch erwartet, kein Fehler. Ebenso, wenn eine
+                    // Diagnose die Verbindung verworfen hat, während dieser Thread an der Sperre des Clients wartete:
+                    // sie hat den Grund schon gemeldet (Review 01.12.2026).
+                    if (userDisconnect || session != sessionGeneration.get() || client != c) break;
                     ioErrors.incrementAndGet();
                     append("I/O: " + e.getMessage());
                     cancelFuelTrimForConnectionLoss("Verbindungsfehler");

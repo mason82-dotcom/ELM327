@@ -109,6 +109,28 @@ Andere Adressen mit `--listen host:port` und `--upstream host:port`. Anfragen de
 `--log datei` schreibt jede Anfrage als eigene Zeile mit Zeitstempel mit (die UI-Tests prüfen damit, dass gesperrte
 Befehle den Adapter nie erreichen und Getriebe live im 2-s-Takt läuft).
 
+## Kern ohne Android gegen den Simulator prüfen
+
+`SimulatorIntegrationTest` (in `:obdcore`) spricht den Simulator direkt aus den JVM-Unit-Tests an – ohne Handy,
+Android-Emulator oder Docker: Verbindungsaufbau mit echtem Echo und „SEARCHING...“, Live-Abfrage mit Header 7E8,
+Fehlercodes, HU/AU-Vorcheck (FIN als ISO-TP über drei Segmente), Monitortests, Aussetzer, Fahrzeugprofil, ATF-Abfrage
+mit Rückweg auf 7DF, Getriebe live (ADR-008) und die Sperre für Schreib-/Löschbefehle. Ohne `ELM_SIM` wird er
+übersprungen (CI).
+
+```bash
+pip install ELM327-emulator==4.0.0                    # einmalig, z. B. in einer venv
+python -m elm -n 35000 -i 127.0.0.1 -s car -b /dev/null &
+ELM_SIM=127.0.0.1:35000 ./gradlew :obdcore:testDebugUnitTest --rerun --tests '*SimulatorIntegrationTest'
+
+# zusätzlich Fehlercodes und Gang/ATF über den Proxy; --log belegt, dass gesperrte Befehle nie ankommen
+python3 tools/elm327-emulator/proxy.py dtc,atf --listen 127.0.0.1:35010 --upstream 127.0.0.1:35000 --log /tmp/req.log &
+ELM_SIM=127.0.0.1:35010 ELM_SIM_MODES=dtc,atf ./gradlew :obdcore:testDebugUnitTest --rerun --tests '*SimulatorIntegrationTest'
+```
+
+`--rerun` ist nötig: Gradle wertet Umgebungsvariablen nicht als Eingabe und meldet sonst das zwischengespeicherte
+Ergebnis. Der Simulator wechselt die FIN bei jeder Abfrage; der Test prüft deshalb nur eine gültige 17-stellige FIN.
+Erster Lauf (01.12.2026): 7 von 7 direkt, 8 von 8 über den Proxy (97 Anfragen, kein gesperrter Befehl im Log).
+
 ## Bekannte Schwäche des Emulators
 
 ELM327-emulator 4.0.0 beendet sich, wenn ein Client die Verbindung hart trennt, während der Emulator ein Zeichen

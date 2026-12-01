@@ -29,6 +29,11 @@ Keine neuen Befehle; die Freigabeliste hielt jeder Prüfung stand.
 - **HU/AU-Check:** Bei unbekanntem Protokoll ging die CVN eines zweiten Steuergeräts verloren.
 - **ISO 9141/KWP:** „BUS INIT: ...OK“ galt als Busfehler (am C350 mit CAN ohne Bedeutung).
 - **Monitor-App:** Ein abgebrochener Berechtigungsdialog meldete fälschlich „ohne Berechtigung keine Verbindung“.
+- **Konsole:** Verwarf eine Diagnose die Verbindung, während die Live-Abfrage wartete, meldete diese zusätzlich einen
+  falschen „I/O“-Fehler und zählte ihn in der Statistik.
+- **Neu: Kern gegen den echten Simulator** (`SimulatorIntegrationTest`): Verbindungsaufbau, Live-Werte, Fehlercodes,
+  HU/AU-Vorcheck, Mode 06, ATF und Getriebe live laufen ohne Android gegen den ELM327-Simulator, über `proxy.py` auch
+  mit Fehlercodes und Gang/ATF; ohne `ELM_SIM` übersprungen (Anleitung in tools/elm327-emulator).
 
 ## Version 1.16.5 (Monitor) / 0.24.5 (Dashboard): Messwertprüfung
 
