@@ -116,9 +116,18 @@ public final class AnalysisController {
 
     /** Gespeicherten Stand zeigen, Logs im Hintergrund nachlesen, danach aktualisieren (solange {@code owner} lebt). */
     public void refreshTripsInto(TextView view, Activity owner) {
-        if (view == null) return;
-        view.setText(tripReport(TRIP_ROWS) + "\n\nLese Logs …");
-        refreshTrips(() -> { if (!owner.isFinishing() && !owner.isDestroyed()) showTripsIn(view); });
+        refreshTripsInto(() -> view, owner);
+    }
+
+    /**
+     * Wie oben, schreibt das Ergebnis aber in die dann aktuelle Ansicht: baut die Oberfläche während des Lesens neu
+     * auf (Drehen), landet es sonst in der alten, nicht mehr sichtbaren Ansicht (Review 01.12.2026).
+     */
+    public void refreshTripsInto(java.util.function.Supplier<TextView> view, Activity owner) {
+        TextView now = view.get();
+        if (now == null) return;
+        now.setText(tripReport(TRIP_ROWS) + "\n\nLese Logs …");
+        refreshTrips(() -> { if (!owner.isFinishing() && !owner.isDestroyed()) showTripsIn(view.get()); });
     }
 
     /** Gespeicherten Fahrtenbuch-Stand in {@code view} schreiben. */

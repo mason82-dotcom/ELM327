@@ -572,7 +572,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
 
     /** Logs im Hintergrund nachlesen; die Seite zeigt solange den gespeicherten Stand. */
     private void refreshTrips() {
-        controller.refreshTripsInto(tripsText, this);
+        controller.refreshTripsInto(() -> tripsText, this);
     }
 
 
@@ -997,11 +997,20 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         tile.setTextColor(color);
     }
 
-    /** After a rebuild: show the last valid sample of this UI on the new gauge (not a new trend point). */
+    /**
+     * Nach Neuaufbau oder Rückkehr (onStart): den aktuellen frischen Wert der Sitzung zeigen, nicht einen neuen
+     * Verlaufspunkt. Die Analyse-Stichproben sind nach onStop geleert; ohne frischen Wert wird der Zeiger geleert,
+     * damit nie der Wert von vor dem Ausschalten des Bildschirms stehen bleibt (Review 01.12.2026).
+     */
     private void restoreGauge(int pid) {
-        Double v = controller.analysis.sample(pid);
+        Double v = session.latestValue(pid);
+        if (pid == 0x0C) lastRpm = v == null ? Double.NaN : v;
+        if (pid == 0x0D) lastSpeed = v == null ? Double.NaN : v;
+        if (pid == 0x0C || pid == 0x0D) updateIdle();
         GaugeView g = gauges.get(pid);
-        if (v != null && g != null) g.setValue(v);
+        if (g == null) return;
+        if (v != null) g.setValue(v);
+        else g.setInvalid();
     }
 
     @Override

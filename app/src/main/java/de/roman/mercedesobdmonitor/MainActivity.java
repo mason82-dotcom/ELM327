@@ -429,8 +429,9 @@ public final class MainActivity extends Activity implements ObdSession.Listener 
             return;
         }
         if (requestCode != REQ_NET) return;
-        // Leere Ergebnisse = Anfrage abgebrochen; nicht erneut anfragen (Endlosschleife).
-        boolean ok = results.length > 0;
+        // Leere Ergebnisse = Anfrage abgebrochen: nichts wurde verweigert, keine Meldung, nicht erneut anfragen.
+        if (results.length == 0) return;
+        boolean ok = true;
         for (int i = 0; i < results.length && i < permissions.length; i++) {
             if (Manifest.permission.POST_NOTIFICATIONS.equals(permissions[i])) continue;
             ok &= results[i] == PackageManager.PERMISSION_GRANTED;
