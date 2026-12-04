@@ -68,6 +68,11 @@ Danach **TEILEN**: ein Text mit Checkliste und allen Ergebnissen samt Rohantwort
   teilbar. Trims nach kalten Kurzstrecken (Kraftstoff im Öl) sind markiert und zählen nicht in den Mittelwert.
 - **Gemischadaption je Bank** aus den Monitortests (Mode 06, MID 81/82): vom Steuergerät gelernter Faktor je Bank mit
   Abstand zur Grenze und Verlauf über alle Lesungen – zeigt, ob Bank 1 Richtung Grenze wandert.
+- **Katalysator je Bank** aus den Monitortests (Mode 06, MID 21/22, Test 84 = Sauerstoffspeicher): Messwert gegen die
+  Grenze des Steuergeräts mit Verlauf je Fahrzeug; dazu ein Hinweis, ob seit dem Verbinden ein Warmlauf bis
+  Betriebstemperatur stattfand (sonst sind Katalysator- und Gemischtest oft noch nicht gelaufen).
+- **Eigenes LIVE-Layout (Dashboard):** INFO → LAYOUT – Instrumente, Kacheln und Verläufe frei anordnen, als JSON
+  exportieren/importieren; „LIVE: EIGENES/STANDARD“ schaltet zwischen eigenem Layout und gewohnter Ansicht.
 - **Fuel-Trim-Test** (Leerlauf gegen 2 500 U/min) und **Warmlauf-Check** (Thermostat).
 
 **Diagnose auf Knopfdruck**
