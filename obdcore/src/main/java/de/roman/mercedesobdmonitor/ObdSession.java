@@ -436,8 +436,23 @@ public final class ObdSession {
             command(session, "ATSP0", 1500);
             command(session, "ATST64", 1500);
 
-            elmId = ElmText.clean(command(session, "ATI", 1800).raw);
+            String atiRaw = command(session, "ATI", 1800).raw;
+            elmId = ElmText.clean(atiRaw);
             adapterVoltage = ElmText.clean(command(session, "ATRV", 1800).raw);
+            // Adapterkennung nur hier bei der Erstverbindung (der Reconnect sendet nur LinkPolicy.reconnectInit):
+            // ATI von oben plus AT@1, beide über denselben gesperrten Sendeweg wie die übrige Initialisierung.
+            append(AdapterFingerprint.read(atiRaw, new InspectionReader.Transport() {
+                @Override
+                public String send(String cmd, int timeoutMs) throws IOException {
+                    return command(session, cmd, timeoutMs).raw;
+                }
+
+                @Override
+                public boolean resync() {
+                    Elm327Client c = client;
+                    return c != null && c.resync(1500);
+                }
+            }).logLine());
 
             detectPids(session);
             String dp = ElmText.clean(command(session, "ATDP", 1800).raw);
