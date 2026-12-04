@@ -178,6 +178,8 @@ public final class ObdSession {
     /** Erste Fahrzeuganfrage nach Reconnect bekommt längeren Timeout (Protokollsuche). */
     private volatile boolean firstRequestAfterInit = false;
     private volatile String adapterVoltage = "–";
+    private volatile String adapterVoltage = "–";
+    private volatile AdapterFingerprint.FingerprintResult fingerprintResult = null;
 
     // Nur Main-Thread.
     private final State state = new State();
@@ -438,6 +440,15 @@ public final class ObdSession {
 
             elmId = ElmText.clean(command(session, "ATI", 1800).raw);
             adapterVoltage = ElmText.clean(command(session, "ATRV", 1800).raw);
+
+            // Adapter-Fingerprinting (nur bei Erstverbindung, nicht beim Reconnect)
+            AdapterFingerprint.FingerprintResult fp = AdapterFingerprint.identify(client);
+            fingerprintResult = fp;
+            if (!fp.isKnown() || !fp.atshLikelyReliable()) {
+                append("⚠️ " + fp.warning());
+            } else {
+                append("✅ Adapter erkannt: " + fp.matchedAdapter().displayName());
+            }
 
             detectPids(session);
             String dp = ElmText.clean(command(session, "ATDP", 1800).raw);
