@@ -30,6 +30,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Custom Dashboard Editor -->
+        <activity
+            android:name=".custom.CustomDashboardActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
         <!-- BOOT_COMPLETED sendet nur das System; exported ist dafür nötig. -->
         <receiver
             android:name=".BootReceiver"
