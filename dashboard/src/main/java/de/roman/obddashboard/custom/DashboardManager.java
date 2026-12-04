@@ -18,6 +18,8 @@ public final class DashboardManager {
     private static final String PREFS = "dashboard_custom";
     private static final String KEY_LAYOUTS = "layouts_json";
     private static final String KEY_ACTIVE_ID = "active_layout_id";
+    /** Ob die LIVE-Seite das aktive Layout zeigt; ausgeliefert aus, damit die gewohnte Ansicht bleibt. */
+    private static final String KEY_LIVE_ENABLED = "live_enabled";
 
     private final SharedPreferences prefs;
     private List<DashboardLayout> layouts = new ArrayList<>();
@@ -74,6 +76,31 @@ public final class DashboardManager {
     // ------------------------------------------------------------------ Public API
 
     public List<DashboardLayout> getAll() { return new ArrayList<>(layouts); }
+
+    /** Layout für die LIVE-Seite: das aktive, wenn eingeschaltet und nicht leer; sonst null (Standardansicht). */
+    public DashboardLayout liveLayout() {
+        if (!isLiveEnabled()) return null;
+        DashboardLayout l = getActive();
+        return l.widgets.isEmpty() ? null : l;
+    }
+
+    public boolean isLiveEnabled() {
+        return prefs.getBoolean(KEY_LIVE_ENABLED, false);
+    }
+
+    public void setLiveEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_LIVE_ENABLED, enabled).apply();
+    }
+
+    /** Vergleichswert eines Layouts (null = Standardansicht), um Änderungen nach dem Editor zu erkennen. */
+    public static String fingerprint(DashboardLayout layout) {
+        if (layout == null) return null;
+        try {
+            return layout.toJson().toString();
+        } catch (JSONException e) {
+            return layout.id;
+        }
+    }
 
     public DashboardLayout getActive() {
         return findById(activeLayoutId) != null ? findById(activeLayoutId) : layouts.get(0);

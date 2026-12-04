@@ -30,7 +30,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Custom Dashboard Editor -->
+        <!-- Layout-Editor für die LIVE-Seite (INFO → LAYOUT), nur innerhalb der App -->
         <activity
             android:name=".custom.CustomDashboardActivity"
             android:exported="false"
