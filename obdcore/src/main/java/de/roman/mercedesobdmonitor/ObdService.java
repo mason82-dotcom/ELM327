@@ -23,6 +23,8 @@ import android.os.SystemClock;
  * ist (verbunden oder im Reconnect), und zeigt deren Status in der Benachrichtigung.
  */
 public final class ObdService extends Service {
+    private static Context sContext;
+    public static Context getContext() { return sContext; }
     public static final String ACTION_START = "de.roman.mercedesobdmonitor.action.START";
     public static final String ACTION_DISCONNECT = "de.roman.mercedesobdmonitor.action.DISCONNECT";
     /** ADR-006: nach dem Radiostart verbinden, bis es klappt (höchstens {@link #AUTO_WINDOW_MS}). */
@@ -54,6 +56,7 @@ public final class ObdService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        sContext = this;
         createChannel();
         session = ObdSession.get();
         session.setObserver(this::onSessionChanged);

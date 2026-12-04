@@ -180,6 +180,12 @@ public final class ObdSession {
     private volatile String adapterVoltage = "–";
     private volatile String adapterVoltage = "–";
     private volatile AdapterFingerprint.FingerprintResult fingerprintResult = null;
+    private volatile AdapterFingerprint.FingerprintResult fingerprintResult = null;
+    // Mode 06 + Fahrzyklus (Item 4)
+    private DriveCycleDetector driveCycleDetector;
+    private Mode06Scheduler mode06Scheduler;
+    private Mode06Store mode06Store;
+    private CatEfficiencyMonitor catEfficiencyMonitor;
 
     // Nur Main-Thread.
     private final State state = new State();
@@ -415,6 +421,23 @@ public final class ObdSession {
         append("Verbindung getrennt");
         replaceTransport(null);   // laufenden Bluetooth-Aufbau abbrechen (Review)
         warnings.reset();
+        // Item 4: Mode 06 + Fahrzyklus beenden
+        if (mode06Scheduler != null) {
+            mode06Scheduler.stop();
+            mode06Scheduler = null;
+        }
+        if (mode06Store != null) {
+            mode06Store.shutdown();
+            mode06Store = null;
+        }
+        if (catEfficiencyMonitor != null) {
+            catEfficiencyMonitor.reset();
+            catEfficiencyMonitor = null;
+        }
+        if (driveCycleDetector != null) {
+            driveCycleDetector.reset();
+            driveCycleDetector = null;
+        }
         closeClient();
         csv.flush();
         setActive(false);
@@ -451,6 +474,36 @@ public final class ObdSession {
             }
 
             detectPids(session);
+
+            // Item 4: Mode 06 + Fahrzyklus initialisieren
+            if (driveCycleDetector == null) {
+                Context ctx = ObdService.getContext();
+                if (ctx != null) {
+                    driveCycleDetector = new DriveCycleDetector();
+                    DriveCycleDetector.setInstance(driveCycleDetector);
+                    mode06Store = new Mode06Store(ctx);
+                    catEfficiencyMonitor = new CatEfficiencyMonitor();
+                    catEfficiencyMonitor.setListener(new CatEfficiencyMonitor.CatEfficiencyListener() {
+                        @Override public void onEfficiencyUpdate(int bank, double eff, double min, double max, boolean warn, boolean alarm) {
+                            if (listener != null) ui.post(() -> listener.onToast(String.format("Cat Bank %d: %.0f%% %s%s", bank, eff*100, warn?"⚠️":"", alarm?"🚨":"")));
+                        }
+                        @Override public void onTrendAlert(int bank, String msg) {
+                            if (listener != null) ui.post(() -> listener.onToast(msg));
+                        }
+                    });
+                    mode06Scheduler = new Mode06Scheduler(ObdSession.this, driveCycleDetector, mode06Store);
+                    mode06Scheduler.setListener(new Mode06Scheduler.Mode06Listener() {
+                        @Override public void onMidTidValue(int mid, int tid, double value, double min, double max, String unit) {
+                            if (mid == 0x81 || mid == 0x82) {
+                                catEfficiencyMonitor.onMidValue(mid, value, min, max);
+                            }
+                        }
+                    });
+                    mode06Scheduler.start();
+                    append("✅ Mode 06 + Fahrzyklus aktiv");
+                }
+            }
+
             String dp = ElmText.clean(command(session, "ATDP", 1800).raw);
             String dpn = ElmText.clean(command(session, "ATDPN", 1800).raw);
             protocol = LinkPolicy.describeProtocol(dp, dpn);
@@ -700,6 +753,16 @@ public final class ObdSession {
                 listener.onPidValue(pid.pid, text);
                 listener.onPidSample(pid.pid, value);
                 if (ownRequest) listener.onLatency(latency);
+            }
+
+            // Item 4: Fahrzyklus-Detektor aktualisieren
+            if (driveCycleDetector != null) {
+                Double ect = latestValue(0x05);
+                Boolean closedLoop = latestValue(0x03) != null ? (latestValue(0x03) & 0x0C) != 0 : null; // Bit 2-3 = Bank 1/2 Closed Loop
+                Integer rpm = latestValue(0x0C) != null ? latestValue(0x0C).intValue() : null;
+                Double speed = latestValue(0x0D) != null ? latestValue(0x0D) : null;
+                boolean ignitionOn = active;
+                driveCycleDetector.update(ect, closedLoop, rpm, speed, ignitionOn);
             }
         });
         return true;
