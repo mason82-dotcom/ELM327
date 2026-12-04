@@ -234,6 +234,34 @@ public class DiagnosticJobsTest {
         assertTrue(saved.get(), saved.get() != null && saved.get().contains(";88.00000;"));
     }
 
+    /** Katalysator (MID 21/22, TID 84) als eigener Abschnitt neben der Gemischadaption, mit Fahrzyklus-Hinweis. */
+    @Test
+    public void monitorTestsReportCatalystPerBankAndDriveCycle() throws Exception {
+        AtomicReference<String> savedCat = new AtomicReference<>();
+        AtomicReference<String> savedMix = new AtomicReference<>();
+        FakeHost h = new FakeHost() {
+            @Override public void saveCatalyst(String text) { savedCat.set(text); }
+            @Override public void saveMixtureAdaptation(String text) { savedMix.set(text); }
+            @Override public double liveCoolant() { return 88; }
+            @Override public String driveCycleSummary() { return "Fahrzyklus seit Verbindungsaufbau (Test)"; }
+        };
+        answers = map(Map.of(
+                "0600", "46 00 00 00 00 01", "0620", "46 20 C0 00 00 00",
+                "0621", "46 21 84 02 00 5F 00 0A 00 A0",
+                "0622", "46 22 84 02 00 0F 00 0A 00 A0"));
+        String r = new DiagnosticJobs(h).readMonitorTests(client);
+        assertTrue(r, r.startsWith("Monitortests (Mode 06)\n\nFahrzyklus seit Verbindungsaufbau (Test)\n\n"
+                + "KATALYSATOR JE BANK"));
+        assertTrue(r, r.contains("Bank 1 (rechts, Zyl. 1–3): 9,5 (Grenzen 1,0 … 16,0) · in Ordnung, Reserve 86 %"));
+        assertTrue(r, r.contains("Bank 2 (links, Zyl. 4–6): 1,5 (Grenzen 1,0 … 16,0) · knapp, Reserve 6 %"));
+        assertFalse(r, r.contains("GEMISCHADAPTION"));   // MID 81/82 nicht geliefert
+        assertTrue(savedCat.get(), savedCat.get() != null
+                && savedCat.get().contains(";88.0;02;005F;000A;00A0;02;000F;000A;00A0;"));
+        assertEquals(null, savedMix.get());
+        // nur Lesebefehle: Bitmaps, die zwei MIDs, FIN (das Kühlmittel kam aus dem Live-Polling)
+        assertEquals(List.of("0600", "0620", "0621", "0622", "0902"), List.copyOf(received));
+    }
+
     /** ATMA-Antworten wie am C350: ungefiltert sofort voll, mit Filter 30D zwei Frames, sonst still. */
     private static String monitorAnswer(String filter) {
         if (filter == null) return "105 00 1C E4 00 00 00 00 00\r105 00 1C E5 00 00 00 00 00\rBUFFER FULL";
