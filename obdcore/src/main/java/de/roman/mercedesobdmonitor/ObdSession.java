@@ -150,6 +150,8 @@ public final class ObdSession {
     private final FuelTrimTest fuelTrimTest = new FuelTrimTest();
     private final PollSchedule.AgeLimit ageLimit = new PollSchedule.AgeLimit();
     private final WarmupCheck warmupCheck = new WarmupCheck();
+    /** Warmlauf seit Verbindungsaufbau für den Mode-06-Bericht; nur aus den gepollten Live-Werten. */
+    private final DriveCycleDetector driveCycle = new DriveCycleDetector(SystemClock::elapsedRealtime);
     /** Steuergerät meldet PID 41 (Monitorstatus dieser Fahrt) als unterstützt. */
     private volatile boolean driveCyclePid;
 
@@ -423,6 +425,7 @@ public final class ObdSession {
             if (session != sessionGeneration.get()) return;
             // Protocol of a previous adapter/car must not be shown or used for this connection.
             protocolIsCan = null;
+            driveCycle.reset();   // „seit Verbindungsaufbau“; der automatische Reconnect setzt nicht zurück
             showStatusForConnection(session, "Verbinde mit " + target(host, port, transport) + " …");
             long connectMs = connectWithFallback(host, port, session, transport);
             append((transport != null ? transport.describe() : "TCP") + " verbunden in " + connectMs + " ms");
@@ -689,6 +692,7 @@ public final class ObdSession {
             latestSequences.put(pid.pid, telemetrySequence.incrementAndGet());
             latestAt.put(pid.pid, SystemClock.elapsedRealtime());
         }
+        driveCycle.onSample(pid.pid, value);   // wertet nur 01 03/05/0C/0D aus, sendet nichts
         // CSV nicht unter dem Sitzungs-Lock schreiben (Dateisystem-I/O).
         if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return false;
         csv.record(System.currentTimeMillis(), pid, value, latency, ownRequest ? raw : "");
@@ -854,6 +858,9 @@ public final class ObdSession {
         @Override public boolean dtcCancelled() { return dtcAbortRequested; }
         @Override public String previousMixtureAdaptation() { return readStore(mixtureFile); }
         @Override public void saveMixtureAdaptation(String text) { writeStore(mixtureFile, text, "Gemischadaption"); }
+        @Override public String previousCatalyst() { return readStore(catalystFile); }
+        @Override public void saveCatalyst(String text) { writeStore(catalystFile, text, "Katalysator-Verlauf"); }
+        @Override public String driveCycleSummary() { return driveCycle.summary(); }
         @Override public double liveCoolant() {
             Double v = LiveValues.fresh(latestValues, latestAt, 0x05, SystemClock.elapsedRealtime(), ObdSession.this::maxAgeMs);
             return v == null ? Double.NaN : v;
@@ -1030,11 +1037,13 @@ public final class ObdSession {
     }
 
     private java.io.File mixtureFile;
+    private java.io.File catalystFile;
 
-    /** Ablage im App-Speicher: Verlauf der Gemischadaption. */
+    /** Ablage im App-Speicher: Verlauf der Gemischadaption und des Katalysators (Mode 06). */
     public void attachStores(Context context) {
         java.io.File dir = context.getApplicationContext().getFilesDir();
         mixtureFile = new java.io.File(dir, "gemischadaption.txt");
+        catalystFile = new java.io.File(dir, "katalysator.txt");
         // Ablage der verworfenen Kennungssuche (ADR-007, bis 1.13.x) aufräumen
         java.io.File old = new java.io.File(dir, "kennungssuche.txt");
         if (old.isFile() && !old.delete()) append("Alte Datei kennungssuche.txt nicht gelöscht");

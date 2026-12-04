@@ -44,6 +44,11 @@ final class DiagnosticJobs {
         /** Gemischadaption: gespeicherter Verlauf ({@link MixtureAdaptation#serialize}) oder null. */
         default String previousMixtureAdaptation() { return null; }
         default void saveMixtureAdaptation(String text) { }
+        /** Katalysator: gespeicherter Verlauf ({@link CatalystCheck#serialize}) oder null. */
+        default String previousCatalyst() { return null; }
+        default void saveCatalyst(String text) { }
+        /** Hinweis zum Warmlauf seit Verbindungsaufbau ({@link DriveCycleDetector#summary}) oder null. */
+        default String driveCycleSummary() { return null; }
         /** Aktuelle Kühlmitteltemperatur aus dem Live-Polling, NaN wenn unbekannt. */
         default double liveCoolant() { return Double.NaN; }
         /** Wanduhr (ms seit 1970) für Zeitstempel. */
@@ -406,11 +411,28 @@ final class DiagnosticJobs {
                 }
             }, problems);
             String report = Mode06Overview.report(tests, problems);
-            // Nur ME9.7 (Profil M272) und nur, wenn MID 81/82 überhaupt geliefert wurde
-            if (!VehicleProfile.ACTIVE.m272Hints || !MixtureAdaptation.present(tests)) return report;
-            // Gemischadaption direkt unter die Überschrift, vor die Einzeltests
+            // Abschnitte direkt unter die Überschrift, vor die Einzeltests
+            List<String> sections = new ArrayList<>();
+            String cycle = host.driveCycleSummary();
+            if (cycle != null) sections.add(cycle);
+            // Gemischadaption (MID 81/82) und Katalysator (MID 21/22, TID 84) nur für ME9.7 (Profil M272) und nur,
+            // wenn das Steuergerät die MIDs überhaupt geliefert hat
+            boolean mixture = VehicleProfile.ACTIVE.m272Hints && MixtureAdaptation.present(tests);
+            boolean catalyst = VehicleProfile.ACTIVE.m272Hints && CatalystCheck.present(tests);
+            if (mixture || catalyst) {
+                if (Double.isNaN(coolant)) {
+                    Double v = ObdPid.of(0x05).parse(host.diag(c, "0105", 1500).raw);
+                    if (v != null) coolant = v;
+                }
+                // FIN, damit der Verlauf nur Lesungen desselben Fahrzeugs vergleicht
+                String vin = VehicleInfo.vin(host.diag(c, "0902", 3000).raw, host.protocolIsCan());
+                if (vin == null) vin = "";
+                if (mixture) sections.add(mixtureSection(tests, coolant, vin));
+                if (catalyst) sections.add(catalystSection(tests, coolant, vin));
+            }
+            if (sections.isEmpty()) return report;
             int nl = report.indexOf('\n');
-            return report.substring(0, nl + 1) + "\n" + mixtureSection(c, tests, coolant) + "\n" + report.substring(nl + 1);
+            return report.substring(0, nl + 1) + "\n" + String.join("\n\n", sections) + "\n" + report.substring(nl + 1);
         } catch (SocketTimeoutException e) {
             // Der abbrechende Timeout wurde schon in resync() gezählt; runExclusiveDiagnosis zählt ihn erneut.
             host.countTimeouts(-1);
@@ -419,18 +441,23 @@ final class DiagnosticJobs {
     }
 
     /** Gemischadaption je Bank (MID 81/82) als eigener Abschnitt mit gespeichertem Verlauf. */
-    private String mixtureSection(Elm327Client c, List<Mode06Overview.Test> tests, double coolant) throws IOException {
-        if (Double.isNaN(coolant)) {
-            Double v = ObdPid.of(0x05).parse(host.diag(c, "0105", 1500).raw);
-            if (v != null) coolant = v;
-        }
-        // FIN, damit der Verlauf nur Lesungen desselben Fahrzeugs vergleicht
-        String vin = VehicleInfo.vin(host.diag(c, "0902", 3000).raw, host.protocolIsCan());
+    private String mixtureSection(List<Mode06Overview.Test> tests, double coolant, String vin) {
         MixtureAdaptation history = MixtureAdaptation.parse(host.previousMixtureAdaptation());
-        MixtureAdaptation.Reading now = MixtureAdaptation.from(tests, host.wallClock(), coolant, vin == null ? "" : vin);
+        MixtureAdaptation.Reading now = MixtureAdaptation.from(tests, host.wallClock(), coolant, vin);
         if (now.any()) {
             history.add(now);
             host.saveMixtureAdaptation(history.serialize());
+        }
+        return history.report(now, java.time.ZoneId.systemDefault());
+    }
+
+    /** Katalysator je Bank (MID 21/22, TID 84) als eigener Abschnitt mit gespeichertem Verlauf. */
+    private String catalystSection(List<Mode06Overview.Test> tests, double coolant, String vin) {
+        CatalystCheck history = CatalystCheck.parse(host.previousCatalyst());
+        CatalystCheck.Reading now = CatalystCheck.from(tests, host.wallClock(), coolant, vin);
+        if (now.any()) {
+            history.add(now);
+            host.saveCatalyst(history.serialize());
         }
         return history.report(now, java.time.ZoneId.systemDefault());
     }

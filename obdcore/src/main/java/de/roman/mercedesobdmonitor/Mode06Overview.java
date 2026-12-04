@@ -321,6 +321,12 @@ public final class Mode06Overview {
         return s == null ? null : raw * s.factor + s.offset;
     }
 
+    /** Einheit der UASID ("" = ohne Einheit), null bei unbekannter UASID. */
+    public static String unit(int uasid) {
+        Scale s = SCALES.get(uasid);
+        return s == null ? null : s.unit;
+    }
+
     /** Rohwert → Anzeige mit Einheit; unbekannte UASID als Rohwert. */
     public static String format(int raw, int uasid) {
         Scale s = SCALES.get(uasid);
