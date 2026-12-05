@@ -112,6 +112,7 @@ Jede Ausnahme ist eine eigene Entscheidung mit exakt festgelegten Befehlen und R
 | [ADR-008](docs/adr-008-getriebe-live.md) | Gang und ATF live im Dashboard: ADR-001-Sequenz alle 2 s, Selbstabschaltung – keine neuen Befehle |
 | [ADR-009](docs/adr-009-adapterkennung-at1.md) | Adapterkennung mit AT@1 bei der Erstverbindung: reiner Adapterbefehl, bricht die Verbindung nie ab |
 | [ADR-010](docs/adr-010-service-aktionen-lab.md) | W204-Servicefunktionen (Fehlerlöschen, Dach, Codierung, EEPROM, Stellglieder): nur Recherche und nicht ausführbarer Katalog `ServiceActionLab` – keine Fahrzeugbefehle |
+| [ADR-011](docs/adr-011-service-labor-anzeige.md) | Service-Labor in beiden Apps: nur Anzeige und Dach-Simulation, kein Sendeweg; einmaliger Mode-04-Weg (PR #44) nicht übernommen |
 
 Gesperrt bleiben Fehlerlöschen, Sitzungswechsel, Security Access, Stellglieder, Routinen, Schreiben und Flashen.
 

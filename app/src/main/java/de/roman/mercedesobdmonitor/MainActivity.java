@@ -52,6 +52,7 @@ public final class MainActivity extends Activity implements ObdSession.Listener 
     private LinearLayout pidBox;
     private Button dtcButton;
     private Button dtcCancelButton;
+    private Button serviceLabButton;
     private Button fuelTestButton;
     private Button misfireButton;
     private Button inspectionButton;
@@ -178,6 +179,10 @@ public final class MainActivity extends Activity implements ObdSession.Listener 
         dtcCancelButton.setContentDescription("Laufenden Fehlercode-Scan abbrechen, Verbindung danach wiederherstellen");
         dtcCancelButton.setEnabled(false);
         root.addView(dtcCancelButton);
+
+        serviceLabButton = button("SERVICE-LABOR · NUR ANZEIGE");
+        serviceLabButton.setContentDescription("Service-Labor: Dach-Simulation und Forschungsstand, es werden keine Befehle gesendet");
+        root.addView(serviceLabButton);
 
         status = text("Nicht verbunden", 15, Color.WHITE);
         status.setPadding(0, dp(8), 0, dp(4));
@@ -346,6 +351,7 @@ public final class MainActivity extends Activity implements ObdSession.Listener 
         });
         dtcButton.setOnClickListener(v -> session.readDtcs());
         dtcCancelButton.setOnClickListener(v -> session.cancelDtcScan());
+        serviceLabButton.setOnClickListener(v -> ServiceLabDialogs.showMenu(this, 0));
         fuelTestButton.setOnClickListener(v -> session.toggleFuelTrimTest());
         misfireButton.setOnClickListener(v -> session.runMisfireAnalysis());
         inspectionButton.setOnClickListener(v -> session.runInspectionCheck());

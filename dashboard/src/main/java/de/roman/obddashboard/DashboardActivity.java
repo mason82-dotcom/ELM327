@@ -32,6 +32,7 @@ import de.roman.mercedesobdmonitor.ObdService;
 import de.roman.mercedesobdmonitor.AdapterChoice;
 import de.roman.mercedesobdmonitor.ObdSession;
 import de.roman.mercedesobdmonitor.PlanUi;
+import de.roman.mercedesobdmonitor.ServiceLabDialogs;
 import de.roman.mercedesobdmonitor.TransmissionLive;
 import de.roman.mercedesobdmonitor.VehicleProfile;
 import de.roman.obddashboard.custom.CustomDashboardActivity;
@@ -477,6 +478,10 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         layout.setContentDescription("Layout-Editor öffnen");
         logActions.addView(layout, weighted());
         page.addView(logActions);
+        Button serviceLab = button("SERVICE-LABOR", v ->
+                ServiceLabDialogs.showMenu(this, android.R.style.Theme_Material_Dialog_Alert));
+        serviceLab.setContentDescription("Service-Labor öffnen: Dach-Simulation und Forschungsstand, es werden keine Befehle gesendet");
+        page.addView(serviceLab, new LinearLayout.LayoutParams(-1, dp(48)));
         android.widget.CheckBox adr004 = new android.widget.CheckBox(this);
         adr004.setText("Herstellerabfragen nach ADR-004 (Test): Getriebe-Kennung 1A 86 und Getriebe-Fehler 18 02 FF 00 – Knopf unter ANALYSE");
         adr004.setTextColor(Palette.LIGHT);
