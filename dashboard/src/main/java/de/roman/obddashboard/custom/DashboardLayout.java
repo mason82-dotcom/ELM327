@@ -1,9 +1,6 @@
 package de.roman.obddashboard.custom;
 
-import android.os.Parcel;
-import android.os.Parcelable;
-
-import androidx.annotation.NonNull;
+import de.roman.mercedesobdmonitor.ObdPid;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -11,15 +8,16 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Ein benutzerdefiniertes Dashboard-Layout: Liste von Widgets (Instrumente, Graphen, Text-Kacheln).
- * Serialisierbar als JSON für Import/Export und SharedPreferences.
+ * Serialisierbar als JSON für Import/Export und SharedPreferences. Widgets zeigen nur Werte, die die Sitzung ohnehin
+ * pollt; ein Layout löst keine Fahrzeugabfrage aus.
  */
-public final class DashboardLayout implements Parcelable {
-
-    public static final String PREFS_KEY = "custom_dashboard_layout";
-    public static final String PREFS_KEY_ACTIVE = "custom_dashboard_active";
+public final class DashboardLayout {
+    /** Obergrenze für Rasterposition und -größe (Schutz gegen unsinnige Importe). */
+    static final int GRID_MAX = 8;
 
     public final String id;
     public final String name;
@@ -33,18 +31,46 @@ public final class DashboardLayout implements Parcelable {
         this.version = version;
     }
 
+    static int clamp(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    /** Erste PID einer Referenz wie „0C“ oder „06,07“; -1, wenn sie keine Hexzahl ist. */
+    public static int firstPid(String pidRef) {
+        if (pidRef == null) return -1;
+        String first = pidRef.split(",")[0].trim().toUpperCase(Locale.ROOT);
+        if (first.startsWith("0X")) first = first.substring(2);
+        if (first.isEmpty() || first.length() > 2) return -1;
+        try {
+            return Integer.parseInt(first, 16);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** PID aus der Live-Liste der Sitzung oder null (ein Widget kann nur zeigen, was die Sitzung pollt). */
+    public static ObdPid knownPid(int pid) {
+        for (ObdPid p : ObdPid.defaultPids()) if (p.pid == pid) return p;
+        return null;
+    }
+
+    /** Rundinstrument-Skalen gibt es für Drehzahl, Tempo und Kühlmittel. */
+    public static boolean hasGaugeScale(int pid) {
+        return pid == 0x0C || pid == 0x0D || pid == 0x05;
+    }
+
     /** Erzeugt ein leeres Layout mit Standard-Widgets. */
     public static DashboardLayout createDefault(String id, String name) {
         List<Widget> w = new ArrayList<>();
         // Drei Standard-Instrumente wie im Original: Drehzahl, Tempo, Kühlmittel
-        w.add(new Widget(Widget.Type.GAUGE, "RPM", "0C", 0, 0, 1, 1,
+        w.add(new Widget(Widget.Type.GAUGE, "Drehzahl", "0C", 0, 0, 1, 1,
                 GaugeWidgetConfig.createDefault(0x0C)));
-        w.add(new Widget(Widget.Type.GAUGE, "SPEED", "0D", 1, 0, 1, 1,
+        w.add(new Widget(Widget.Type.GAUGE, "Tempo", "0D", 1, 0, 1, 1,
                 GaugeWidgetConfig.createDefault(0x0D)));
-        w.add(new Widget(Widget.Type.GAUGE, "COOLANT", "05", 2, 0, 1, 1,
+        w.add(new Widget(Widget.Type.GAUGE, "Kühlmittel", "05", 2, 0, 1, 1,
                 GaugeWidgetConfig.createDefault(0x05)));
-        // Ein Graph-Overlay unten
-        w.add(new Widget(Widget.Type.GRAPH_OVERLAY, "GRAPH", "0C,0D,05", 0, 1, 3, 1,
+        // Ein Verlauf unten
+        w.add(new Widget(Widget.Type.GRAPH_OVERLAY, "Verlauf", "0C,0D,05", 0, 1, 3, 1,
                 GraphOverlayConfig.createDefault()));
         return new DashboardLayout(id, name, w, 1);
     }
@@ -74,29 +100,13 @@ public final class DashboardLayout implements Parcelable {
         return new DashboardLayout(id, name, widgets, version);
     }
 
-    @Override public int describeContents() { return 0; }
-
-    @Override public void writeToParcel(@NonNull Parcel dest, int flags) {
-        dest.writeString(id);
-        dest.writeString(name);
-        dest.writeInt(version);
-        dest.writeTypedList(widgets);
-    }
-
-    public static final Creator<DashboardLayout> CREATOR = new Creator<>() {
-        @Override public DashboardLayout createFromParcel(Parcel in) {
-            return new DashboardLayout(in.readString(), in.readString(),
-                    in.createTypedArrayList(Widget.CREATOR), in.readInt());
-        }
-        @Override public DashboardLayout[] newArray(int size) { return new DashboardLayout[size]; }
-    };
 
     // ------------------------------------------------------------------ Widget
 
-    /** Widget-Typ: GAUGE (Rundinstrument), TILE (Text-Kachel), GRAPH_OVERLAY (Mehrfach-Graph). */
-    public enum Type { GAUGE, TILE, GRAPH_OVERLAY }
+    public static final class Widget {
+        /** Widget-Typ: GAUGE (Rundinstrument), TILE (Text-Kachel), GRAPH_OVERLAY (Verlauf). */
+        public enum Type { GAUGE, TILE, GRAPH_OVERLAY }
 
-    public static final class Widget implements Parcelable {
         public final Type type;
         public final String title;           // Anzeigename
         public final String pidRef;          // PID(s) als Komma-getrennte Hex-Strings (z. B. "0C" oder "06,07,08,09")
@@ -133,49 +143,23 @@ public final class DashboardLayout implements Parcelable {
             Type type = Type.valueOf(o.getString("type"));
             String title = o.getString("title");
             String pidRef = o.getString("pidRef");
-            int gridX = o.getInt("gridX");
-            int gridY = o.getInt("gridY");
-            int gridW = o.getInt("gridW");
-            int gridH = o.getInt("gridH");
+            // Rasterwerte begrenzen: ein Import mit negativen oder riesigen Werten darf die LIVE-Seite nicht sprengen
+            int gridX = clamp(o.getInt("gridX"), 0, GRID_MAX - 1);
+            int gridY = clamp(o.getInt("gridY"), 0, GRID_MAX - 1);
+            int gridW = clamp(o.getInt("gridW"), 1, GRID_MAX);
+            int gridH = clamp(o.getInt("gridH"), 1, GRID_MAX);
             WidgetConfig config = null;
             if (o.has("config")) config = WidgetConfig.fromJson(type, o.getJSONObject("config"));
             return new Widget(type, title, pidRef, gridX, gridY, gridW, gridH, config);
         }
 
-        @Override public int describeContents() { return 0; }
-
-        @Override public void writeToParcel(@NonNull Parcel dest, int flags) {
-            dest.writeString(type.name());
-            dest.writeString(title);
-            dest.writeString(pidRef);
-            dest.writeInt(gridX);
-            dest.writeInt(gridY);
-            dest.writeInt(gridW);
-            dest.writeInt(gridH);
-            dest.writeParcelable(config, flags);
-        }
-
-        public static final Creator<Widget> CREATOR = new Creator<>() {
-            @Override public Widget createFromParcel(Parcel in) {
-                Type type = Type.valueOf(in.readString());
-                String title = in.readString();
-                String pidRef = in.readString();
-                int gridX = in.readInt();
-                int gridY = in.readInt();
-                int gridW = in.readInt();
-                int gridH = in.readInt();
-                WidgetConfig config = in.readParcelable(WidgetConfig.class.getClassLoader());
-                return new Widget(type, title, pidRef, gridX, gridY, gridW, gridH, config);
-            }
-            @Override public Widget[] newArray(int size) { return new Widget[size]; }
-        };
     }
 
     // ------------------------------------------------------------------ WidgetConfig (Base + Subtypes)
 
-    public interface WidgetConfig extends Parcelable {
+    public interface WidgetConfig {
         JSONObject toJson() throws JSONException;
-        static WidgetConfig fromJson(Type type, JSONObject o) throws JSONException {
+        static WidgetConfig fromJson(Widget.Type type, JSONObject o) throws JSONException {
             return switch (type) {
                 case GAUGE -> GaugeWidgetConfig.fromJson(o);
                 case TILE -> TileWidgetConfig.fromJson(o);
@@ -199,19 +183,12 @@ public final class DashboardLayout implements Parcelable {
         }
 
         public static GaugeWidgetConfig createDefault(int pid) {
-            // Warn-/Alarmbereiche aus GaugeScale übernehmen
             double warn = Double.NaN, alarm = Double.NaN;
             int dec = 0;
             boolean badge = false;
-            if (pid == 0x0C) { dec = 0; warn = 5500; alarm = 6500; badge = true; }
-            else if (pid == 0x0D) { dec = 0; warn = 180; alarm = 220; }
-            else if (pid == 0x05) { dec = 0; warn = 105; alarm = 115; }
-            else if (pid == 0x04) { dec = 1; warn = 90; alarm = 100; }
-            else if (pid == 0x10) { dec = 2; }
-            else if (pid == 0x0B) { dec = 0; }
-            else if (pid == 0x42) { dec = 3; warn = 11.5; alarm = 15.5; }
-            else if (pid == 0x44) { dec = 3; }
-            else if (pid == 0x06 || pid == 0x07 || pid == 0x08 || pid == 0x09) { dec = 1; warn = 15; alarm = 25; }
+            // Keine eigenen Schwellen: die Standardskala (Drehzahl aus dem Fahrzeugprofil, Kühlmittel wie die
+            // Warnleiste) gilt, bis der Benutzer eigene einträgt.
+            if (pid == 0x0C) badge = true;
             return new GaugeWidgetConfig(dec, warn, alarm, badge);
         }
 
@@ -232,19 +209,6 @@ public final class DashboardLayout implements Parcelable {
             return new GaugeWidgetConfig(decimals, warnFrom, alarmFrom, showBadge);
         }
 
-        @Override public int describeContents() { return 0; }
-        @Override public void writeToParcel(@NonNull Parcel dest, int flags) {
-            dest.writeInt(decimals);
-            dest.writeDouble(warnFrom);
-            dest.writeDouble(alarmFrom);
-            dest.writeByte((byte) (showBadge ? 1 : 0));
-        }
-        public static final Creator<GaugeWidgetConfig> CREATOR = new Creator<>() {
-            @Override public GaugeWidgetConfig createFromParcel(Parcel in) {
-                return new GaugeWidgetConfig(in.readInt(), in.readDouble(), in.readDouble(), in.readByte() == 1);
-            }
-            @Override public GaugeWidgetConfig[] newArray(int size) { return new GaugeWidgetConfig[size]; }
-        };
     }
 
     // ---------- TILE Config ----------
@@ -302,22 +266,6 @@ public final class DashboardLayout implements Parcelable {
             return new TileWidgetConfig(decimals, prefix, suffix, warnFrom, alarmFrom, textSizeSp);
         }
 
-        @Override public int describeContents() { return 0; }
-        @Override public void writeToParcel(@NonNull Parcel dest, int flags) {
-            dest.writeInt(decimals);
-            dest.writeString(prefix);
-            dest.writeString(suffix);
-            dest.writeDouble(warnFrom);
-            dest.writeDouble(alarmFrom);
-            dest.writeInt(textSizeSp);
-        }
-        public static final Creator<TileWidgetConfig> CREATOR = new Creator<>() {
-            @Override public TileWidgetConfig createFromParcel(Parcel in) {
-                return new TileWidgetConfig(in.readInt(), in.readString(), in.readString(),
-                        in.readDouble(), in.readDouble(), in.readInt());
-            }
-            @Override public TileWidgetConfig[] newArray(int size) { return new TileWidgetConfig[size]; }
-        };
     }
 
     // ---------- GRAPH_OVERLAY Config ----------
@@ -364,20 +312,5 @@ public final class DashboardLayout implements Parcelable {
             return new GraphOverlayConfig(pids, min, max, showGrid, showLegend);
         }
 
-        @Override public int describeContents() { return 0; }
-        @Override public void writeToParcel(@NonNull Parcel dest, int flags) {
-            dest.writeStringArray(pids);
-            dest.writeDouble(min);
-            dest.writeDouble(max);
-            dest.writeByte((byte) (showGrid ? 1 : 0));
-            dest.writeByte((byte) (showLegend ? 1 : 0));
-        }
-        public static final Creator<GraphOverlayConfig> CREATOR = new Creator<>() {
-            @Override public GraphOverlayConfig createFromParcel(Parcel in) {
-                return new GraphOverlayConfig(in.createStringArray(), in.readDouble(), in.readDouble(),
-                        in.readByte() == 1, in.readByte() == 1);
-            }
-            @Override public GraphOverlayConfig[] newArray(int size) { return new GraphOverlayConfig[size]; }
-        };
     }
 }

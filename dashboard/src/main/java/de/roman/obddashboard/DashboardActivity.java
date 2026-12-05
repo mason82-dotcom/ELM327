@@ -34,7 +34,6 @@ import de.roman.mercedesobdmonitor.ObdSession;
 import de.roman.mercedesobdmonitor.PlanUi;
 import de.roman.mercedesobdmonitor.TransmissionLive;
 import de.roman.mercedesobdmonitor.VehicleProfile;
-import de.roman.mercedesobdmonitor.VehicleProfile;
 import de.roman.obddashboard.custom.CustomDashboardActivity;
 import de.roman.obddashboard.custom.DashboardManager;
 import de.roman.obddashboard.custom.DashboardLayout;
@@ -76,9 +75,14 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     private AnalysisController controller;
     private Page page = Page.LIVE;
     private int trendPid = 0x0C;
-    private int trendPid = 0x0C;
-    private DashboardManager dashboardManager;
-    private DashboardLayout activeCustomLayout;
+    /** Eigenes Layout für die LIVE-Seite (Editor unter INFO → LAYOUT); null = Standardansicht. */
+    private DashboardLayout customLive;
+    /** Fingerabdruck des Layouts, mit dem die Oberfläche gebaut wurde (Rückkehr aus dem Editor). */
+    private String customLiveBuiltFrom;
+    /** Kurven der Graph-Widgets im eigenen Layout: Ansicht → PID. */
+    private final Map<TrendView, Integer> customTrends = new HashMap<>();
+    /** Gang-Anzeige am Drehzahlmesser (im eigenen Layout abschaltbar). */
+    private boolean rpmBadge = true;
 
     // Views (werden bei jeder Konfigurationsänderung neu aufgebaut)
     private final Map<Page, View> pages = new EnumMap<>(Page.class);
@@ -115,8 +119,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         session.attachTestPlan(this);
         session.attachStores(this);
         session.setWarningsEnabled(true);   // Kühlmittel-/Bordnetz-/Getriebeölwarnungen mit Ton (auch im Hintergrund)
-        dashboardManager = new DashboardManager(this);
-        activeCustomLayout = dashboardManager.getActive();
+        customLive = new DashboardManager(this).liveLayout();
         session.setTransmissionLiveEnabled(true);   // ADR-008: Gang und ATF im Live-Takt
         // ADR-004: Testfreigabe aus den Einstellungen, ausgeliefert aus
         session.setAdr004Enabled(getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_ADR004, false));
@@ -146,11 +149,17 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (page == Page.TRIPS) refreshTrips();   // zurück auf der offenen FAHRTEN-Seite: neue Fahrt nachlesen
         controller.syncConnection(session.sessionId(), session.isActive());
         maybeAutoConnect();
-        // Build custom live page if active layout has widgets
-        if (!activeCustomLayout.widgets.isEmpty()) {
-            pages.put(Page.LIVE, buildCustomLive());
-        } else {
-            pages.put(Page.LIVE, buildLive());
+    }
+
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        // Zurück aus dem Layout-Editor: LIVE-Seite nur neu bauen, wenn sich das Layout geändert hat. onStart danach
+        // bindet die Sitzung wieder an und zeichnet den aktuellen Zustand.
+        customLive = new DashboardManager(this).liveLayout();
+        if (!java.util.Objects.equals(DashboardManager.fingerprint(customLive), customLiveBuiltFrom)) {
+            saveSettings();
+            buildUi();
         }
     }
 
@@ -186,13 +195,11 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     }
 
     private void buildUi() {
-        pages.clear(); tabs.clear(); gauges.clear(); tiles.clear();
-        // Re-apply custom live page if active
-        if (activeCustomLayout != null && !activeCustomLayout.widgets.isEmpty()) {
-            pages.put(Page.LIVE, buildCustomLive());
-        } else {
-            pages.put(Page.LIVE, buildLive());
-        } valueRows.clear(); trendButtons.clear(); opButtons.clear();
+        pages.clear(); tabs.clear(); gauges.clear(); tiles.clear(); valueRows.clear(); trendButtons.clear(); opButtons.clear();
+        customTrends.clear();
+        rpmBadge = true;
+        operating = null;
+        idleState = null;
         String host = hostInput != null ? hostInput.getText().toString() : null;
         String port = portInput != null ? portInput.getText().toString() : null;
 
@@ -226,7 +233,8 @@ public final class DashboardActivity extends Activity implements ObdSession.List
 
         FrameLayout content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        pages.put(Page.LIVE, buildLive());
+        customLiveBuiltFrom = DashboardManager.fingerprint(customLive);
+        pages.put(Page.LIVE, customLive != null ? buildCustomLive() : buildLive());
         pages.put(Page.GRAPH, buildGraph());
         pages.put(Page.DTC, buildDtc());
         pages.put(Page.INFO, buildInfo(host, port));
@@ -437,8 +445,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         logActions.addView(button("CSV EXPORT", v -> session.exportCsv(this)), weighted());
         logActions.addView(button("NEUES LOG", v -> session.startNewLog()), weighted());
         logActions.addView(button("PRÜFPLAN", v -> show(Page.PLAN)), weighted());
-        logActions.addView(button("CUSTOM DASHBOARD", v -> CustomDashboardActivity.start(this,
-                dashboardManager.getActive().id)), weighted());
+        logActions.addView(button("LAYOUT", v -> CustomDashboardActivity.start(this)), weighted());
         page.addView(logActions);
         android.widget.CheckBox adr004 = new android.widget.CheckBox(this);
         adr004.setText("Herstellerabfragen nach ADR-004 (Test): Getriebe-Kennung 1A 86 und Getriebe-Fehler 18 02 FF 00 – Knopf unter ANALYSE");
@@ -962,7 +969,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
                 tile.setContentDescription(ATF_TILE + ": " + (off ? transmissionNote : text));
             }
         }
-        if (pid == TransmissionLive.KEY_GEAR) {
+        if (pid == TransmissionLive.KEY_GEAR && rpmBadge) {
             GaugeView rpm = gauges.get(0x0C);
             if (rpm != null) rpm.setBadge(text);
         }
@@ -1006,6 +1013,14 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (t != null) {
             t.add(value);
             if (pid == trendPid && page == Page.GRAPH) trendView.invalidate();
+            if (page == Page.LIVE) invalidateCustomTrends(pid);
+        }
+    }
+
+    /** Graph-Widgets des eigenen Layouts mit dieser PID neu zeichnen. */
+    private void invalidateCustomTrends(int pid) {
+        for (Map.Entry<TrendView, Integer> e : customTrends.entrySet()) {
+            if (e.getValue() == pid) e.getKey().invalidate();
         }
     }
 
@@ -1022,6 +1037,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (t != null) {
             t.addGap();
             if (pid == trendPid && trendView != null) trendView.invalidate();
+            if (page == Page.LIVE) invalidateCustomTrends(pid);
         }
     }
 
@@ -1048,8 +1064,10 @@ public final class DashboardActivity extends Activity implements ObdSession.List
 
     @Override
     public void onPassive(ObdSession.State s) {
-        operating.setText(s.operatingText);
-        operating.setTextColor(s.operatingText.endsWith("–") ? Palette.MUTED : s.operatingColor);
+        if (operating != null) {
+            operating.setText(s.operatingText);
+            operating.setTextColor(s.operatingText.endsWith("–") ? Palette.MUTED : s.operatingColor);
+        }
         voltage.setText(s.voltageText);
         driveCycle.setText(s.driveCycleText == null ? "" : s.driveCycleText);
         if (!java.util.Objects.equals(transmissionNote, s.transmissionNote)) {
@@ -1300,92 +1318,89 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         return e;
     }
 
-    /** Baut die LIVE-Seite basierend auf dem aktiven benutzerdefinierten Layout. */
+    // ------------------------------------------------------------------ Eigenes Layout (LIVE)
+
+    /**
+     * LIVE-Seite aus dem eigenen Layout: Zeilen nach {@code gridY}, in der Zeile nach {@code gridX} sortiert, Breite
+     * nach {@code gridW}, Zeilenhöhe nach dem größten {@code gridH}. Zeigt nur Werte, die die Sitzung ohnehin pollt;
+     * sendet nichts.
+     */
     private View buildCustomLive() {
         LinearLayout page = column();
         page.setPadding(dp(12), dp(4), dp(12), dp(4));
-
-        // Grid erstellen: Spalten/Zeilen aus Widget-Positionen ableiten
-        int maxCol = 0, maxRow = 0;
-        for (DashboardLayout.Widget w : activeCustomLayout.widgets) {
-            maxCol = Math.max(maxCol, w.gridX + w.gridW);
-            maxRow = Math.max(maxRow, w.gridY + w.gridH);
+        java.util.TreeMap<Integer, List<DashboardLayout.Widget>> byRow = new java.util.TreeMap<>();
+        for (DashboardLayout.Widget w : customLive.widgets) {
+            byRow.computeIfAbsent(w.gridY, k -> new ArrayList<>()).add(w);
         }
-
-        // Grid-Layout als verschachtelte LinearLayouts (Zeilen -> Spalten)
-        LinearLayout[] rows = new LinearLayout[maxRow + 1];
-        for (int r = 0; r <= maxRow; r++) {
-            rows[r] = row();
-            rows[r].setBaselineAligned(false);
-            rows[r].setGravity(Gravity.CENTER);
-        }
-
-        // Widgets in Grid platzieren
-        for (DashboardLayout.Widget w : activeCustomLayout.widgets) {
-            View widgetView = buildWidgetView(w);
-            if (widgetView != null) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 0, w.gridW);
+        for (List<DashboardLayout.Widget> rowWidgets : byRow.values()) {
+            rowWidgets.sort((a, b) -> Integer.compare(a.gridX, b.gridX));
+            LinearLayout r = row();
+            r.setBaselineAligned(false);
+            r.setGravity(Gravity.CENTER);
+            int height = 1;
+            for (DashboardLayout.Widget w : rowWidgets) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, w.gridW);
                 lp.setMargins(dp(4), dp(4), dp(4), dp(4));
-                rows[w.gridY].addView(widgetView, lp);
+                r.addView(buildWidgetView(w), lp);
+                height = Math.max(height, w.gridH);
             }
+            page.addView(r, new LinearLayout.LayoutParams(-1, 0, height));
         }
-
-        // Zeilen zur Seite hinzufügen
-        for (int r = 0; r <= maxRow; r++) {
-            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, 0, 1f);
-            page.addView(rows[r], rowLp);
-        }
-
-        // Read-only-Hinweis
-        page.addView(text("Keine Codierung · kein Löschen · keine Stellglieder", 12, Palette.TEAL));
-
+        // Betriebszustand und Leerlauf wie auf der Standardseite (onPassive/updateIdle schreiben hinein)
+        LinearLayout foot = row();
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout states = column();
+        operating = text("Betriebszustand: –", 15, Palette.MUTED);
+        idleState = text("", 13, Palette.MUTED);
+        states.addView(operating);
+        states.addView(idleState);
+        foot.addView(states, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView note = text("Keine Codierung · kein Löschen · keine Stellglieder", 12, Palette.TEAL);
+        note.setGravity(Gravity.END);
+        foot.addView(note, new LinearLayout.LayoutParams(-2, -2));
+        page.addView(foot);
         return page;
     }
 
-    /** Erstellt die View für ein einzelnes Widget. */
     private View buildWidgetView(DashboardLayout.Widget w) {
         switch (w.type) {
-            case GAUGE:
-                return buildGaugeWidget(w);
-            case TILE:
-                return buildTileWidget(w);
-            case GRAPH_OVERLAY:
-                return buildGraphOverlayWidget(w);
-            default:
-                return null;
+            case GAUGE: return buildGaugeWidget(w);
+            case TILE: return buildTileWidget(w);
+            default: return buildGraphWidget(w);
         }
     }
 
-    private View buildGaugeWidget(DashboardLayout.Widget w) {
-        int pid = parsePid(w.pidRef);
-        if (pid < 0) return text("Ungültige PID: " + w.pidRef, 14, Palette.WARN);
-
-        DashboardLayout.GaugeWidgetConfig cfg = (w.config instanceof DashboardLayout.GaugeWidgetConfig)
-                ? (DashboardLayout.GaugeWidgetConfig) w.config
-                : DashboardLayout.GaugeWidgetConfig.createDefault(pid);
-
-        GaugeScale scale = getGaugeScale(pid, cfg);
-        GaugeView gauge = new GaugeView(this, w.title, getUnit(pid), cfg.decimals, scale);
-        gauge.setValue(Double.NaN); // initial invalid
-        if (cfg.showBadge && pid == 0x0C) {
-            gauge.setBadge(ObdSession.INVALID_TEXT);
-        }
-        gauges.put(pid, gauge);
-
+    /** Hinweis-Kachel statt eines Widgets, dessen PID die Sitzung nicht kennt. */
+    private View unknownPid(DashboardLayout.Widget w) {
         LinearLayout card = card();
         card.setGravity(Gravity.CENTER);
-        card.addView(gauge, new LinearLayout.LayoutParams(-1, -1));
+        card.addView(text(w.title, 12, Palette.MUTED));
+        card.addView(text("Unbekannte PID: " + w.pidRef, 14, Palette.WARN));
         return card;
     }
 
+    private View buildGaugeWidget(DashboardLayout.Widget w) {
+        int pid = DashboardLayout.firstPid(w.pidRef);
+        ObdPid known = DashboardLayout.knownPid(pid);
+        if (known == null) return unknownPid(w);
+        // Skalen gibt es nur für die drei Standardinstrumente; andere PIDs erscheinen als Kachel
+        if (!DashboardLayout.hasGaugeScale(pid)) return buildTileWidget(w);
+        DashboardLayout.GaugeWidgetConfig cfg = w.config instanceof DashboardLayout.GaugeWidgetConfig
+                ? (DashboardLayout.GaugeWidgetConfig) w.config : DashboardLayout.GaugeWidgetConfig.createDefault(pid);
+        GaugeView gauge = new GaugeView(this, w.title, known.unit, cfg.decimals, gaugeScale(pid, cfg));
+        if (pid == 0x0C) {
+            rpmBadge = cfg.showBadge;
+            if (rpmBadge) gauge.setBadge(ObdSession.INVALID_TEXT);
+        }
+        gauges.put(pid, gauge);
+        return gauge;
+    }
+
     private View buildTileWidget(DashboardLayout.Widget w) {
-        int pid = parsePid(w.pidRef);
-        if (pid < 0) return text("Ungültige PID: " + w.pidRef, 14, Palette.WARN);
-
-        DashboardLayout.TileWidgetConfig cfg = (w.config instanceof DashboardLayout.TileWidgetConfig)
-                ? (DashboardLayout.TileWidgetConfig) w.config
-                : DashboardLayout.TileWidgetConfig.createDefault(pid);
-
+        int pid = DashboardLayout.firstPid(w.pidRef);
+        if (DashboardLayout.knownPid(pid) == null) return unknownPid(w);
+        DashboardLayout.TileWidgetConfig cfg = w.config instanceof DashboardLayout.TileWidgetConfig
+                ? (DashboardLayout.TileWidgetConfig) w.config : DashboardLayout.TileWidgetConfig.createDefault(pid);
         LinearLayout card = card();
         card.setGravity(Gravity.CENTER);
         card.addView(text(w.title, 12, Palette.MUTED));
@@ -1396,123 +1411,43 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         return card;
     }
 
-    private View buildGraphOverlayWidget(DashboardLayout.Widget w) {
-        String[] pids = w.config instanceof DashboardLayout.GraphOverlayConfig
-                ? ((DashboardLayout.GraphOverlayConfig) w.config).pids
-                : w.pidRef.split("\\s*,\\s*");
-
-        DashboardLayout.GraphOverlayConfig cfg = (w.config instanceof DashboardLayout.GraphOverlayConfig)
-                ? (DashboardLayout.GraphOverlayConfig) w.config
-                : DashboardLayout.GraphOverlayConfig.createDefault();
-
-        TrendView trendView = new TrendView(this);
-        trendView.setBackground(cardBackground());
-
-        int firstPid = parsePid(pids[0]);
-        TrendSpec spec = TrendSpec.of(firstPid);
-        double min = Double.isNaN(cfg.min) ? spec.min : cfg.min;
-        double max = Double.isNaN(cfg.max) ? spec.max : cfg.max;
-        trendView.show(trends.get(firstPid), min, max, getUnit(firstPid));
-
-        trendTitle = text(w.title, 16, Palette.CYAN);
-        trendTitle.setTypeface(Typeface.DEFAULT_BOLD);
-
+    /** Verlauf der ersten PID des Widgets (Verläufe gibt es für die PIDs der GRAPH-Seite). */
+    private View buildGraphWidget(DashboardLayout.Widget w) {
+        DashboardLayout.GraphOverlayConfig cfg = w.config instanceof DashboardLayout.GraphOverlayConfig
+                ? (DashboardLayout.GraphOverlayConfig) w.config : DashboardLayout.GraphOverlayConfig.createDefault();
+        String[] pids = cfg.pids.length > 0 ? cfg.pids : w.pidRef.split("\\s*,\\s*");
+        int pid = DashboardLayout.firstPid(pids[0]);
+        TrendBuffer buffer = trends.get(pid);
+        if (buffer == null) {
+            LinearLayout card = card();
+            card.setGravity(Gravity.CENTER);
+            card.addView(text(w.title, 12, Palette.MUTED));
+            card.addView(text("Kein Verlauf für PID " + pids[0] + " (nur Drehzahl, Tempo, Kühlmittel, Last, Trims)",
+                    13, Palette.WARN));
+            return card;
+        }
+        TrendSpec spec = TrendSpec.of(pid);
+        TrendView view = new TrendView(this);
+        view.setBackground(cardBackground());
+        view.show(buffer, Double.isNaN(cfg.min) ? spec.min : cfg.min,
+                Double.isNaN(cfg.max) || !(cfg.max > (Double.isNaN(cfg.min) ? spec.min : cfg.min)) ? spec.max : cfg.max,
+                spec.unit);
+        customTrends.put(view, pid);
         LinearLayout card = column();
         card.setBackground(cardBackground());
         card.setPadding(dp(8), dp(8), dp(8), dp(8));
-        card.addView(trendTitle);
-        card.addView(trendView, new LinearLayout.LayoutParams(-1, 0, 1f));
-        if (cfg.showLegend) {
-            LinearLayout legend = row();
-            legend.setGravity(Gravity.CENTER);
-            for (String pidStr : pids) {
-                int pid = parsePid(pidStr);
-                if (pid >= 0) {
-                    TextView l = text(ObdPid.of(pid).label, 11, Palette.TEAL);
-                    legend.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
-                }
-            }
-            card.addView(legend);
-        }
+        TextView title = text(w.title + " · " + spec.label, 14, Palette.CYAN);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(title);
+        card.addView(view, new LinearLayout.LayoutParams(-1, 0, 1f));
         return card;
     }
 
-    /** Parst ersten Hex-PID aus Referenz-String. */
-    private int parsePid(String pidRef) {
-        try {
-            String first = pidRef.split("\\s*,\\s*")[0].trim();
-            return Integer.parseInt(first, 16);
-        } catch (NumberFormatException e) {
-            return -1;
-        }
+    /** Skala der Standardinstrumente (Drehzahl, Tempo, Kühlmittel), Warn-/Alarmschwelle aus dem Widget, falls gesetzt. */
+    private static GaugeScale gaugeScale(int pid, DashboardLayout.GaugeWidgetConfig cfg) {
+        GaugeScale base = pid == 0x0D ? GaugeScale.SPEED : pid == 0x05 ? GaugeScale.COOLANT : GaugeScale.RPM;
+        if (Double.isNaN(cfg.warnFrom) && Double.isNaN(cfg.alarmFrom)) return base;
+        return new GaugeScale(base.min, base.max, Double.isNaN(cfg.warnFrom) ? base.warnFrom : cfg.warnFrom,
+                Double.isNaN(cfg.alarmFrom) ? base.alarmFrom : cfg.alarmFrom);
     }
-
-    private String getUnit(int pid) {
-        try { return ObdPid.of(pid).unit; } catch (IllegalArgumentException e) { return ""; }
-    }
-
-    private GaugeScale getGaugeScale(int pid, DashboardLayout.GaugeWidgetConfig cfg) {
-        GaugeScale base = switch (pid) {
-            case 0x0C -> GaugeScale.RPM;
-            case 0x0D -> GaugeScale.SPEED;
-            case 0x05 -> GaugeScale.COOLANT;
-            case 0x04 -> GaugeScale.LOAD;
-            case 0x11 -> GaugeScale.THROTTLE;
-            case 0x10 -> GaugeScale.MAF;
-            case 0x0B -> GaugeScale.MAP;
-            case 0x42 -> GaugeScale.VOLTAGE;
-            case 0x44 -> GaugeScale.LAMBDA;
-            case 0x06, 0x07, 0x08, 0x09 -> GaugeScale.FUEL_TRIM;
-            default -> GaugeScale.RPM;
-        };
-        if (!Double.isNaN(cfg.warnFrom) || !Double.isNaN(cfg.alarmFrom)) {
-            return new GaugeScale(
-                    base.min, base.max,
-                    Double.isNaN(cfg.warnFrom) ? base.warnFrom : cfg.warnFrom,
-                    Double.isNaN(cfg.alarmFrom) ? base.alarmFrom : cfg.alarmFrom
-            );
-        }
-        return base;
-    }
-
-    @Override
-    public void onPidValue(int pid, String value) {
-        controller.onSample(pid, parseValue(value));
-        if (pid == TransmissionLive.KEY_ATF) colorAtf(value);
-        if (pid == 0x0C) lastRpm = parseValue(value);
-        if (pid == 0x0D) lastSpeed = parseValue(value);
-        if (pid == 0x0C || pid == 0x0D) updateIdle();
-        GaugeView g = gauges.get(pid);
-        if (g != null) g.setValue(parseValue(value));
-        TextView t = tiles.get(pid);
-        if (t != null) t.setText(value);
-        TrendBuffer trend = trends.get(pid);
-        if (trend != null) {
-            trend.add(parseValue(value));
-            if (pid == trendPid && page == Page.GRAPH && trendView != null) trendView.invalidate();
-        }
-    }
-
-    private double parseValue(String value) {
-        try { return Double.parseDouble(value.replace(",", ".")); } catch (NumberFormatException e) { return Double.NaN; }
-    }
-
-    @Override
-    public void onPidInvalid(int pid) {
-        controller.onInvalid(pid);
-        if (pid == TransmissionLive.KEY_ATF) colorAtf(null);
-        if (pid == 0x0C) lastRpm = Double.NaN;
-        if (pid == 0x0D) lastSpeed = Double.NaN;
-        if (pid == 0x0C || pid == 0x0D) updateIdle();
-        GaugeView g = gauges.get(pid);
-        if (g != null) g.setInvalid();
-        TextView t = tiles.get(pid);
-        if (t != null) t.setText(ObdSession.INVALID_TEXT);
-        TrendBuffer trend = trends.get(pid);
-        if (trend != null) {
-            trend.addGap();
-            if (pid == trendPid && page == Page.GRAPH && trendView != null) trendView.invalidate();
-        }
-    }
-
 }

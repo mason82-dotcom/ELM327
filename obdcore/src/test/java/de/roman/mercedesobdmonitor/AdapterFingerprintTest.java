@@ -1,50 +1,195 @@
 package de.roman.mercedesobdmonitor;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.io.IOException;
+import java.util.List;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.JUnit4;
 
-import java.util.Set;
+/**
+ * Adapterkennung: Einordnung der Antworten und Ablauf gegen den ELM327-Nachbau ({@link ElmFake}) über den
+ * gesperrten Sendeweg des Clients.
+ */
+public class AdapterFingerprintTest {
+    private java.util.function.LongSupplier savedClock;
 
-import static org.junit.Assert.*;
+    @Before
+    public void clock() {
+        savedClock = Elm327Client.clock;
+        Elm327Client.clock = () -> System.nanoTime() / 1_000_000L;
+    }
 
-@RunWith(JUnit4.class)
-public final class AdapterFingerprintTest {
+    @After
+    public void restore() {
+        Elm327Client.clock = savedClock;
+    }
+
+    // ------------------------------------------------------------ Einordnung
 
     @Test
-    public void knownAdaptersHaveReliableAtsh() {
-        for (AdapterFingerprint.AdapterInfo info : AdapterFingerprint.KNOWN_ADAPTERS.values()) {
-            if (info.adapterClass() != AdapterFingerprint.AdapterClass.CLONE
-                    && info.adapterClass() != AdapterFingerprint.AdapterClass.UNKNOWN) {
-                assertTrue("Adapter " + info.displayName() + " muss ATSH zuverlässig unterstützen",
-                        info.atshReliable());
+    public void unusableAnswersAreNeverIdentified() {
+        String[] junk = {null, "", "   ", "?", "ERROR", "OK", "WELCOME", "\r\r>", "ATI", "NO DATA", "UNABLE TO CONNECT",
+                "STOPPED", "BUS INIT: ...ERROR", "Timeout"};
+        for (String a : junk) {
+            for (String b : junk) {
+                AdapterFingerprint.Result r = AdapterFingerprint.identify(a, b);
+                assertEquals("ATI=" + a + " AT@1=" + b, AdapterFingerprint.Kind.UNKNOWN, r.kind);
+                assertFalse(r.identified());
+                assertTrue(r.logLine().contains("unbekannt"));
             }
         }
     }
 
     @Test
-    public void cloneAdapterMarkedUnreliable() {
-        AdapterFingerprint.AdapterInfo clone = AdapterFingerprint.KNOWN_ADAPTERS.get("CLONE_BLUE");
-        assertNotNull(clone);
-        assertEquals(AdapterFingerprint.AdapterClass.CLONE, clone.adapterClass());
-        assertFalse("China-Klon muss als ATSH-unzuverlässig markiert sein", clone.atshReliable());
+    public void v15IsCloneFirmware() {
+        AdapterFingerprint.Result r = AdapterFingerprint.identify("ELM327 v1.5", "?");
+        assertEquals(AdapterFingerprint.Kind.CLONE_V15, r.kind);
+        assertEquals("1.5", r.version);
+        assertTrue(r.identified());
+        assertTrue(r.logLine().contains("nie veröffentlicht"));
+        assertEquals("?", r.at1);
     }
 
     @Test
-    public void reliableAtshAdaptersSetComplete() {
-        Set<String> reliable = AdapterFingerprint.reliableAtshAdapters();
-        assertTrue(reliable.contains("OBDLINK"));
-        assertTrue(reliable.contains("VGATE"));
-        assertTrue(reliable.contains("ELM327_ORIG"));
-        assertTrue(reliable.contains("VGATE_BLE"));
-        assertFalse(reliable.contains("CLONE_BLUE"));
+    public void releasedVersionIsOnlyReported() {
+        AdapterFingerprint.Result r = AdapterFingerprint.identify("ELM327 v2.1", "OBDII to RS232 Interpreter");
+        assertEquals(AdapterFingerprint.Kind.ELM327_REPORTED, r.kind);
+        assertEquals("2.1", r.version);
+        assertTrue(r.logLine().contains("Herkunft daraus nicht ableitbar"));
+        assertFalse(r.logLine().contains("Original"));
+
+        assertEquals("1.4b", AdapterFingerprint.identify("ELM327 v1.4b", null).version);
     }
 
     @Test
-    public void identifierMatching() {
-        // Test the internal matching logic indirectly
-        AdapterFingerprint.AdapterInfo obdlink = AdapterFingerprint.KNOWN_ADAPTERS.get("OBDLINK");
-        assertTrue(obdlink.knownIdentifiers().contains("OBDLink MX"));
-        assertTrue(obdlink.knownIdentifiers().contains("ELM327 v1.5"));
+    public void unreleasedOtherVersionIsUnknown() {
+        assertEquals(AdapterFingerprint.Kind.UNKNOWN, AdapterFingerprint.identify("ELM327 v9.9", "?").kind);
+        assertEquals(AdapterFingerprint.Kind.UNKNOWN, AdapterFingerprint.identify("OBDII Adapter", "?").kind);
+    }
+
+    @Test
+    public void stnChipFromEitherAnswer() {
+        assertEquals(AdapterFingerprint.Kind.STN,
+                AdapterFingerprint.identify("ELM327 v1.4b", "OBDLink MX+").kind);
+        assertEquals(AdapterFingerprint.Kind.STN,
+                AdapterFingerprint.identify("STN1155 v4.2.0", null).kind);
+        assertEquals(AdapterFingerprint.Kind.STN,
+                AdapterFingerprint.identify("ELM327 v1.4b", "ScanTool.net LLC").kind);
+        // „STN“ nur als eigenes Wort, nicht mitten in einem anderen
+        assertEquals(AdapterFingerprint.Kind.UNKNOWN, AdapterFingerprint.identify("FASTNET", null).kind);
+    }
+
+    @Test
+    public void echoAndPromptAreStripped() {
+        AdapterFingerprint.Result r = AdapterFingerprint.identify("ATI\r\rELM327 v1.5\r\r>", "AT@1\r?\r>");
+        assertEquals(AdapterFingerprint.Kind.CLONE_V15, r.kind);
+        assertEquals("ELM327 v1.5", r.ati);
+        assertEquals("?", r.at1);
+        assertNull(AdapterFingerprint.answer("AT@1\r\r>", "AT@1"));
+    }
+
+    @Test
+    public void noEmojiInLog() {
+        for (String ati : new String[] {"ELM327 v1.5", "ELM327 v2.1", "OBDLink", "?"}) {
+            String line = AdapterFingerprint.identify(ati, "?").logLine();
+            for (int i = 0; i < line.length(); i++) {
+                assertTrue("kein Emoji: " + line, Character.getType(line.charAt(i)) != Character.SURROGATE
+                        && line.charAt(i) != '⚠' && line.charAt(i) != '✅');
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Ablauf gegen den Nachbau
+
+    private static InspectionReader.Transport transport(Elm327Client c) {
+        return new InspectionReader.Transport() {
+            @Override
+            public String send(String cmd, int timeoutMs) throws IOException {
+                return c.sendCommand(cmd, timeoutMs).raw;
+            }
+
+            @Override
+            public boolean resync() {
+                return c.resync(500);
+            }
+        };
+    }
+
+    @Test
+    public void readSendsOnlyAt1OverClient() throws Exception {
+        try (ElmFake elm = new ElmFake()) {
+            elm.answers = c -> "AT@1".equals(c) ? "OBDII to RS232 Interpreter" : "?";
+            Elm327Client c = elm.connect();
+            try {
+                AdapterFingerprint.Result r = AdapterFingerprint.read("ELM327 v1.5\r\r", transport(c));
+                assertEquals(AdapterFingerprint.Kind.CLONE_V15, r.kind);
+                assertEquals("OBDII to RS232 Interpreter", r.at1);
+                assertEquals(List.of("AT@1"), List.copyOf(elm.received));
+            } finally {
+                c.close();
+            }
+        }
+    }
+
+    @Test
+    public void at1QuestionMarkStaysUnknownWithoutAti() throws Exception {
+        try (ElmFake elm = new ElmFake()) {
+            elm.answers = c -> "?";
+            Elm327Client c = elm.connect();
+            try {
+                AdapterFingerprint.Result r = AdapterFingerprint.read(null, transport(c));
+                assertEquals(AdapterFingerprint.Kind.UNKNOWN, r.kind);
+            } finally {
+                c.close();
+            }
+        }
+    }
+
+    @Test
+    public void at1TimeoutWithLatePromptCountsAsNoAnswer() throws Exception {
+        try (ElmFake elm = new ElmFake()) {
+            // Prompt kommt erst nach der Wartezeit des Clients, Resync fängt ihn
+            elm.answers = c -> "@delay=" + (AdapterFingerprint.TIMEOUT_MS + 200) + ";?";
+            Elm327Client c = elm.connect();
+            try {
+                AdapterFingerprint.Result r = AdapterFingerprint.read("ELM327 v2.1", new InspectionReader.Transport() {
+                    @Override
+                    public String send(String cmd, int timeoutMs) throws IOException {
+                        return c.sendCommand(cmd, timeoutMs).raw;
+                    }
+
+                    @Override
+                    public boolean resync() {
+                        return c.resync(2000);
+                    }
+                });
+                assertEquals(AdapterFingerprint.Kind.ELM327_REPORTED, r.kind);
+                assertNull(r.at1);
+            } finally {
+                c.close();
+            }
+        }
+    }
+
+    @Test
+    public void at1TimeoutWithoutPromptFailsLikeOtherInit() throws Exception {
+        try (ElmFake elm = new ElmFake()) {
+            elm.answers = c -> null;   // stumm
+            Elm327Client c = elm.connect();
+            try {
+                AdapterFingerprint.read("ELM327 v2.1", transport(c));
+                fail("ohne Prompt muss die Initialisierung scheitern");
+            } catch (java.net.SocketTimeoutException expected) {
+                // wie jede andere Init-Abfrage: Verbindungsfehler, Sitzung baut neu auf
+            } finally {
+                c.close();
+            }
+        }
     }
 }

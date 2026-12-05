@@ -2,6 +2,30 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
+## Version 1.17.0 (Monitor) / 0.25.0 (Dashboard): Katalysator je Bank, Adapterkennung, eigenes LIVE-Layout
+
+Neuaufbau der direkt auf `main` gelandeten Entwürfe (ec79b0b, 6bae9f3, 000fbbc), mit denen `main` nicht mehr baute.
+Keine neuen Befehle: alles läuft über die bestehende Freigabeliste und die vorhandenen Sendewege.
+
+- **Katalysator je Bank (Mode 06):** Die Monitortests zeigen beim ME9.7 einen eigenen Abschnitt mit dem
+  Sauerstoffspeicher je Bank (MID 21/22, Test 84; Werkstatthandbuch: Ref. 1–16 mg O₂). Wert mit der Skalierung, die das
+  Steuergerät angibt, Bewertung gegen seine Grenze („in Ordnung“, „knapp“, „außerhalb – P0420/P0430 möglich“) und
+  Reserve in Prozent; Verlauf je Fahrzeug in `katalysator.txt` wie bei der Gemischadaption. Kein berechneter
+  „Wirkungsgrad“ – den meldet das Steuergerät nicht.
+- **Warmlauf-Hinweis im Mode-06-Bericht:** Aus den ohnehin gelesenen Live-Werten (Kühlmittel, Drehzahl, Tempo,
+  Kraftstoffsystem) steht oben, ob seit dem Verbinden ein Warmlauf bis Betriebstemperatur stattfand (OBD-II-Definition:
+  Anstieg um mindestens 22 K auf mindestens 71 °C) und wie lange der Motor warm lief bzw. fuhr. Ohne Warmlauf sind
+  „nicht gelaufen“ oder Werte aus einer früheren Fahrt zu erwarten.
+- **Adapterkennung bei der Erstverbindung:** `ATI` (wie bisher) und `AT@1` stehen eingeordnet im Protokoll:
+  STN-Chip (OBDLink), „ELM327 v1.5“ (diese Version gab es von Elm Electronics nie – Nachbau-Firmware), sonst nur die
+  gemeldete Version. Leere Antworten, „?“ und „OK“ gelten nicht als Kennung. Header-Wechsel prüft die App weiter einzeln.
+- **Dashboard: eigenes LIVE-Layout** unter INFO → LAYOUT: Instrumente (Drehzahl, Tempo, Kühlmittel), Kacheln und
+  Verläufe anordnen, JSON exportieren/importieren. Ausgeliefert bleibt die gewohnte LIVE-Seite; „LIVE: EIGENES“ im
+  Editor schaltet um. Änderungen werden sofort gespeichert.
+- **Prüfung der Freigabeliste:** systematischer Test aller Dienste 00–FF, bekannter AT-Befehle, Schreibweisen und
+  Stapelungen gegen ein unabhängig formuliertes Regelwerk; Mode 04 und alle schreibenden Dienste bleiben in jedem
+  Zustand gesperrt.
+
 ## Version 1.16.7 (Monitor) / 0.24.7 (Dashboard): Trim-Karte mit Volllast
 
 Anlass: Car-Scanner-Log des C350 vom 16.09.2026 ([Auswertung](docs/c350-carscanner-20260916.md)). Bis 80 % Last

@@ -98,10 +98,10 @@ public class MonitorUiTest {
         // connecting alone reads no fault memory: no result dialog, the activity keeps the focus …
         SystemClock.sleep(3_000);
         onView(withText("Verbinden")).check(matches(isDisplayed()));
-        // … and no Mode 03 request: AT@1 (never sent by the apps themselves – unlike ATDPN, which the connection
-        // setup sends) marks this moment in the proxy log; uitest.sh checks that no "03" lies between the
-        // connection's ATZ and this mark.
-        sendAnswered("AT@1");
+        // … and no Mode 03 request: AT@2 (never sent by the apps themselves – unlike ATDPN, which the connection
+        // setup sends, and AT@1, which the adapter detection sends since 1.17.0) marks this moment in the proxy log;
+        // uitest.sh checks that no "03" lies between the connection's ATZ and this mark.
+        sendAnswered("AT@2");
 
         scrollPage(View.FOCUS_UP);   // the terminal is at the bottom, the DTC button near the top
         onView(withText("DTC")).perform(click());

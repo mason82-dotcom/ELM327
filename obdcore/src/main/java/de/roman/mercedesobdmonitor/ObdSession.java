@@ -150,6 +150,8 @@ public final class ObdSession {
     private final FuelTrimTest fuelTrimTest = new FuelTrimTest();
     private final PollSchedule.AgeLimit ageLimit = new PollSchedule.AgeLimit();
     private final WarmupCheck warmupCheck = new WarmupCheck();
+    /** Warmlauf seit Verbindungsaufbau für den Mode-06-Bericht; nur aus den gepollten Live-Werten. */
+    private final DriveCycleDetector driveCycle = new DriveCycleDetector(SystemClock::elapsedRealtime);
     /** Steuergerät meldet PID 41 (Monitorstatus dieser Fahrt) als unterstützt. */
     private volatile boolean driveCyclePid;
 
@@ -178,14 +180,6 @@ public final class ObdSession {
     /** Erste Fahrzeuganfrage nach Reconnect bekommt längeren Timeout (Protokollsuche). */
     private volatile boolean firstRequestAfterInit = false;
     private volatile String adapterVoltage = "–";
-    private volatile String adapterVoltage = "–";
-    private volatile AdapterFingerprint.FingerprintResult fingerprintResult = null;
-    private volatile AdapterFingerprint.FingerprintResult fingerprintResult = null;
-    // Mode 06 + Fahrzyklus (Item 4)
-    private DriveCycleDetector driveCycleDetector;
-    private Mode06Scheduler mode06Scheduler;
-    private Mode06Store mode06Store;
-    private CatEfficiencyMonitor catEfficiencyMonitor;
 
     // Nur Main-Thread.
     private final State state = new State();
@@ -421,23 +415,6 @@ public final class ObdSession {
         append("Verbindung getrennt");
         replaceTransport(null);   // laufenden Bluetooth-Aufbau abbrechen (Review)
         warnings.reset();
-        // Item 4: Mode 06 + Fahrzyklus beenden
-        if (mode06Scheduler != null) {
-            mode06Scheduler.stop();
-            mode06Scheduler = null;
-        }
-        if (mode06Store != null) {
-            mode06Store.shutdown();
-            mode06Store = null;
-        }
-        if (catEfficiencyMonitor != null) {
-            catEfficiencyMonitor.reset();
-            catEfficiencyMonitor = null;
-        }
-        if (driveCycleDetector != null) {
-            driveCycleDetector.reset();
-            driveCycleDetector = null;
-        }
         closeClient();
         csv.flush();
         setActive(false);
@@ -448,6 +425,7 @@ public final class ObdSession {
             if (session != sessionGeneration.get()) return;
             // Protocol of a previous adapter/car must not be shown or used for this connection.
             protocolIsCan = null;
+            driveCycle.reset();   // „seit Verbindungsaufbau“; der automatische Reconnect setzt nicht zurück
             showStatusForConnection(session, "Verbinde mit " + target(host, port, transport) + " …");
             long connectMs = connectWithFallback(host, port, session, transport);
             append((transport != null ? transport.describe() : "TCP") + " verbunden in " + connectMs + " ms");
@@ -461,49 +439,25 @@ public final class ObdSession {
             command(session, "ATSP0", 1500);
             command(session, "ATST64", 1500);
 
-            elmId = ElmText.clean(command(session, "ATI", 1800).raw);
+            String atiRaw = command(session, "ATI", 1800).raw;
+            elmId = ElmText.clean(atiRaw);
             adapterVoltage = ElmText.clean(command(session, "ATRV", 1800).raw);
+            // Adapterkennung nur hier bei der Erstverbindung (der Reconnect sendet nur LinkPolicy.reconnectInit):
+            // ATI von oben plus AT@1, beide über denselben gesperrten Sendeweg wie die übrige Initialisierung.
+            append(AdapterFingerprint.read(atiRaw, new InspectionReader.Transport() {
+                @Override
+                public String send(String cmd, int timeoutMs) throws IOException {
+                    return command(session, cmd, timeoutMs).raw;
+                }
 
-            // Adapter-Fingerprinting (nur bei Erstverbindung, nicht beim Reconnect)
-            AdapterFingerprint.FingerprintResult fp = AdapterFingerprint.identify(client);
-            fingerprintResult = fp;
-            if (!fp.isKnown() || !fp.atshLikelyReliable()) {
-                append("⚠️ " + fp.warning());
-            } else {
-                append("✅ Adapter erkannt: " + fp.matchedAdapter().displayName());
-            }
+                @Override
+                public boolean resync() {
+                    Elm327Client c = client;
+                    return c != null && c.resync(1500);
+                }
+            }).logLine());
 
             detectPids(session);
-
-            // Item 4: Mode 06 + Fahrzyklus initialisieren
-            if (driveCycleDetector == null) {
-                Context ctx = ObdService.getContext();
-                if (ctx != null) {
-                    driveCycleDetector = new DriveCycleDetector();
-                    DriveCycleDetector.setInstance(driveCycleDetector);
-                    mode06Store = new Mode06Store(ctx);
-                    catEfficiencyMonitor = new CatEfficiencyMonitor();
-                    catEfficiencyMonitor.setListener(new CatEfficiencyMonitor.CatEfficiencyListener() {
-                        @Override public void onEfficiencyUpdate(int bank, double eff, double min, double max, boolean warn, boolean alarm) {
-                            if (listener != null) ui.post(() -> listener.onToast(String.format("Cat Bank %d: %.0f%% %s%s", bank, eff*100, warn?"⚠️":"", alarm?"🚨":"")));
-                        }
-                        @Override public void onTrendAlert(int bank, String msg) {
-                            if (listener != null) ui.post(() -> listener.onToast(msg));
-                        }
-                    });
-                    mode06Scheduler = new Mode06Scheduler(ObdSession.this, driveCycleDetector, mode06Store);
-                    mode06Scheduler.setListener(new Mode06Scheduler.Mode06Listener() {
-                        @Override public void onMidTidValue(int mid, int tid, double value, double min, double max, String unit) {
-                            if (mid == 0x81 || mid == 0x82) {
-                                catEfficiencyMonitor.onMidValue(mid, value, min, max);
-                            }
-                        }
-                    });
-                    mode06Scheduler.start();
-                    append("✅ Mode 06 + Fahrzyklus aktiv");
-                }
-            }
-
             String dp = ElmText.clean(command(session, "ATDP", 1800).raw);
             String dpn = ElmText.clean(command(session, "ATDPN", 1800).raw);
             protocol = LinkPolicy.describeProtocol(dp, dpn);
@@ -738,6 +692,7 @@ public final class ObdSession {
             latestSequences.put(pid.pid, telemetrySequence.incrementAndGet());
             latestAt.put(pid.pid, SystemClock.elapsedRealtime());
         }
+        driveCycle.onSample(pid.pid, value);   // wertet nur 01 03/05/0C/0D aus, sendet nichts
         // CSV nicht unter dem Sitzungs-Lock schreiben (Dateisystem-I/O).
         if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return false;
         csv.record(System.currentTimeMillis(), pid, value, latency, ownRequest ? raw : "");
@@ -753,16 +708,6 @@ public final class ObdSession {
                 listener.onPidValue(pid.pid, text);
                 listener.onPidSample(pid.pid, value);
                 if (ownRequest) listener.onLatency(latency);
-            }
-
-            // Item 4: Fahrzyklus-Detektor aktualisieren
-            if (driveCycleDetector != null) {
-                Double ect = latestValue(0x05);
-                Boolean closedLoop = latestValue(0x03) != null ? (latestValue(0x03) & 0x0C) != 0 : null; // Bit 2-3 = Bank 1/2 Closed Loop
-                Integer rpm = latestValue(0x0C) != null ? latestValue(0x0C).intValue() : null;
-                Double speed = latestValue(0x0D) != null ? latestValue(0x0D) : null;
-                boolean ignitionOn = active;
-                driveCycleDetector.update(ect, closedLoop, rpm, speed, ignitionOn);
             }
         });
         return true;
@@ -913,6 +858,9 @@ public final class ObdSession {
         @Override public boolean dtcCancelled() { return dtcAbortRequested; }
         @Override public String previousMixtureAdaptation() { return readStore(mixtureFile); }
         @Override public void saveMixtureAdaptation(String text) { writeStore(mixtureFile, text, "Gemischadaption"); }
+        @Override public String previousCatalyst() { return readStore(catalystFile); }
+        @Override public void saveCatalyst(String text) { writeStore(catalystFile, text, "Katalysator-Verlauf"); }
+        @Override public String driveCycleSummary() { return driveCycle.summary(); }
         @Override public double liveCoolant() {
             Double v = LiveValues.fresh(latestValues, latestAt, 0x05, SystemClock.elapsedRealtime(), ObdSession.this::maxAgeMs);
             return v == null ? Double.NaN : v;
@@ -1089,11 +1037,13 @@ public final class ObdSession {
     }
 
     private java.io.File mixtureFile;
+    private java.io.File catalystFile;
 
-    /** Ablage im App-Speicher: Verlauf der Gemischadaption. */
+    /** Ablage im App-Speicher: Verlauf der Gemischadaption und des Katalysators (Mode 06). */
     public void attachStores(Context context) {
         java.io.File dir = context.getApplicationContext().getFilesDir();
         mixtureFile = new java.io.File(dir, "gemischadaption.txt");
+        catalystFile = new java.io.File(dir, "katalysator.txt");
         // Ablage der verworfenen Kennungssuche (ADR-007, bis 1.13.x) aufräumen
         java.io.File old = new java.io.File(dir, "kennungssuche.txt");
         if (old.isFile() && !old.delete()) append("Alte Datei kennungssuche.txt nicht gelöscht");

@@ -1,154 +1,179 @@
 package de.roman.mercedesobdmonitor;
 
-import android.util.Log;
-
-import java.util.EnumMap;
-import java.util.Map;
+import java.util.Locale;
+import java.util.function.LongSupplier;
 
 /**
- * Fahrzyklus-Erkennung (State-Machine) für Mode-06-Auswertung.
- * Phasen: COLD_START → WARM_UP → OPERATING → COOL_DOWN
- * Transitionen basieren auf ECT (0x05), Closed Loop (0x03), RPM (0x0C), Speed (0x0D).
+ * Warmlauf seit Verbindungsaufbau (Android-frei, testbar). Wird ausschließlich mit den Live-Werten gefüttert, die die
+ * Sitzung ohnehin pollt (Kühlmittel 01 05, Drehzahl 01 0C, Geschwindigkeit 01 0D, Kraftstoffsystem 01 03, falls das
+ * Steuergerät ihn meldet) und sendet selbst nichts. Zweck: Im Mode-06-Bericht sagen, ob seit dem Verbinden ein
+ * Warmlauf bis Betriebstemperatur stattgefunden hat – Katalysator- und Gemischmonitore laufen erst bei warmem Motor;
+ * sonst stammen ihre Ergebnisse aus einem früheren Fahrzyklus oder fehlen.
+ *
+ * <p>Schwellen:
+ * <ul>
+ *   <li>{@link #WARM_C} 71 °C und {@link #WARMUP_RISE_K} 22 K: Definition des „warm-up cycle“ der OBD-II-Vorschriften
+ *       (Kühlmittel steigt nach dem Start um mindestens 40 °F und erreicht mindestens 160 °F). Unterhalb davon gelten
+ *       Monitore wie Katalysator oder Gemisch als nicht freigegeben.</li>
+ *   <li>{@link #COLD_RESET_C} 66 °C: Hysterese von 5 K, damit Schwanken um die Schwelle (Auflösung 1 °C, kurze
+ *       Abkühlung im Stand) nicht hin- und herschaltet.</li>
+ *   <li>{@link #RUNNING_RPM} 400 U/min: über Anlasserdrehzahl, unter Leerlauf (M272 ~600–700 U/min).</li>
+ *   <li>{@link #DRIVING_KMH} 5 km/h: wie {@link WarmupCheck} (Rollen, nicht Stand).</li>
+ *   <li>{@link #MAX_GAP_MS} 10 s: größere Lücken (Diagnose, Reconnect) zählen nicht als Zeit.</li>
+ * </ul>
+ * Herstellergenaue Freigabebedingungen des ME9.7 sind nicht bekannt; die Aussage ist ein Hinweis, keine Garantie.
+ * Thread-safe.
  */
 public final class DriveCycleDetector {
-    private static DriveCycleDetector INSTANCE;
-    public static DriveCycleDetector getInstance() { return INSTANCE; }
-    public static void setInstance(DriveCycleDetector instance) { INSTANCE = instance; }
-
-    private static final String TAG = "DriveCycleDetector";
+    static final double WARM_C = 71;
+    static final double WARMUP_RISE_K = 22;
+    static final double COLD_RESET_C = 66;
+    static final double RUNNING_RPM = 400;
+    static final double DRIVING_KMH = 5;
+    static final long MAX_GAP_MS = 10_000;
 
     public enum Phase {
-        COLD_START,   // Motor kalt: ECT < 70°C, Open Loop
-        WARM_UP,      // Warmlauf: ECT 70-80°C, Closed Loop erreicht
-        OPERATING,    // Normalbetrieb: ECT >= 80°C, Closed Loop, Last vorhanden
-        COOL_DOWN     // Abkühlung: Motor aus, ECT fällt
+        /** Noch keine Kühlmitteltemperatur. */
+        NO_DATA,
+        /** Unter Betriebstemperatur (bzw. nach Abkühlung unter {@link #COLD_RESET_C}). */
+        COLD,
+        /** Mindestens {@link #WARM_C}. */
+        WARM
     }
 
-    // Schwellenwerte (M272-spezifisch, konfigurierbar)
-    private static final double ECT_COLD_MAX = 70.0;      // °C
-    private static final double ECT_WARM_MIN = 80.0;      // °C
-    private static final int RPM_IDLE_MIN = 600;          // U/min
-    private static final int RPM_IDLE_MAX = 900;          // U/min
-    private static final double SPEED_DRIVING_MIN = 5.0;  // km/h
+    private final LongSupplier clock;
+    private Phase phase = Phase.NO_DATA;
+    private double firstCoolant = Double.NaN;
+    private double minCoolant = Double.NaN;
+    private double maxCoolant = Double.NaN;
+    private double lastCoolant = Double.NaN;
+    private boolean warmAtStart;
+    private boolean warmupCycle;
+    private double rpm = Double.NaN;
+    private double speed = Double.NaN;
+    private Boolean closedLoopSeen;
+    private long lastTick = -1;
+    private long warmRunningMs;
+    private long warmDrivingMs;
 
-    private Phase currentPhase = Phase.COLD_START;
-    private long phaseStartTime = System.currentTimeMillis();
-    private long lastUpdateTime = 0;
-
-    // Letzte bekannten Werte für Hysterese
-    private Double lastEct = null;
-    private Boolean lastClosedLoop = null;
-    private Integer lastRpm = null;
-    private Double lastSpeed = null;
-
-    // Callbacks für Phasenwechsel
-    private PhaseChangeListener listener;
-
-    public interface PhaseChangeListener {
-        void onPhaseChange(Phase oldPhase, Phase newPhase, long durationMs);
+    public DriveCycleDetector(LongSupplier clock) {
+        this.clock = clock;
     }
 
-    public void setPhaseChangeListener(PhaseChangeListener listener) {
-        this.listener = listener;
+    /** Neuer Verbindungsaufbau: alles vergessen. */
+    public synchronized void reset() {
+        phase = Phase.NO_DATA;
+        firstCoolant = minCoolant = maxCoolant = lastCoolant = Double.NaN;
+        warmAtStart = false;
+        warmupCycle = false;
+        rpm = speed = Double.NaN;
+        closedLoopSeen = null;
+        lastTick = -1;
+        warmRunningMs = 0;
+        warmDrivingMs = 0;
     }
 
-    public Phase getCurrentPhase() {
-        return currentPhase;
-    }
-
-    public long getPhaseDurationMs() {
-        return System.currentTimeMillis() - phaseStartTime;
-    }
-
-    /**
-     * Aktualisiert den Zustand basierend auf aktuellen PID-Werten.
-     * @param ect Kühlmitteltemperatur °C (PID 0x05)
-     * @param closedLoop Closed-Loop-Status (PID 0x03, Bit 3-4 für Bank 1/2)
-     * @param rpm Drehzahl (PID 0x0C)
-     * @param speed Geschwindigkeit km/h (PID 0x0D)
-     * @param ignitionOn true wenn Zündung AN (Klemme 15)
-     * @return true wenn Phasenwechsel stattfand
-     */
-    public boolean update(Double ect, Boolean closedLoop, Integer rpm, Double speed, boolean ignitionOn) {
-        if (!ignitionOn) {
-            // Zündung aus → COOL_DOWN wenn nicht schon dort
-            if (currentPhase != Phase.COOL_DOWN) {
-                return transitionTo(Phase.COOL_DOWN);
+    /** Ein gepollter Live-Wert; andere PIDs werden ignoriert. */
+    public synchronized void onSample(int pid, double value) {
+        if (Double.isNaN(value)) return;
+        long now = clock.getAsLong();
+        accumulate(now);
+        switch (pid) {
+            case 0x05 -> onCoolant(value);
+            case 0x0C -> rpm = value;
+            case 0x0D -> speed = value;
+            case 0x03 -> {
+                // SAE J1979: 2 = Lambdaregelung aktiv, 16 = geregelt mit Fehler im Rückführsystem
+                int status = (int) value;
+                boolean closed = status == 2 || status == 16;
+                closedLoopSeen = Boolean.TRUE.equals(closedLoopSeen) || closed;
             }
-            return false;
+            default -> { }
         }
-
-        // Zündung AN: Motor läuft oder startet
-        Phase newPhase = determinePhase(ect, closedLoop, rpm, speed);
-        if (newPhase != currentPhase) {
-            return transitionTo(newPhase);
-        }
-        return false;
     }
 
-    private Phase determinePhase(Double ect, Boolean closedLoop, Integer rpm, Double speed) {
-        // COLD_START: ECT < 70°C ODER Open Loop
-        if (ect != null && ect < ECT_COLD_MAX) {
-            return Phase.COLD_START;
-        }
-        if (closedLoop != null && !closedLoop) {
-            return Phase.COLD_START;
-        }
-
-        // WARM_UP: ECT 70-80°C UND Closed Loop erreicht
-        if (ect != null && ect >= ECT_COLD_MAX && ect < ECT_WARM_MIN) {
-            return Phase.WARM_UP;
-        }
-
-        // OPERATING: ECT >= 80°C UND Closed Loop UND (Fahrt oder Last)
-        if (ect != null && ect >= ECT_WARM_MIN && closedLoop != null && closedLoop) {
-            boolean driving = speed != null && speed >= SPEED_DRIVING_MIN;
-            boolean underLoad = rpm != null && rpm > RPM_IDLE_MAX;
-            if (driving || underLoad) {
-                return Phase.OPERATING;
-            }
-            // Im Leerlauf bei Betriebstemperatur → noch OPERATING (bereit)
-            return Phase.OPERATING;
-        }
-
-        // Default: basierend auf letzter bekannter Phase
-        return currentPhase;
+    private void accumulate(long now) {
+        long dt = lastTick < 0 ? 0 : now - lastTick;
+        lastTick = now;
+        if (dt <= 0 || dt > MAX_GAP_MS || phase != Phase.WARM) return;
+        if (!Double.isNaN(rpm) && rpm >= RUNNING_RPM) warmRunningMs += dt;
+        if (!Double.isNaN(speed) && speed >= DRIVING_KMH) warmDrivingMs += dt;
     }
 
-    private boolean transitionTo(Phase newPhase) {
-        Phase oldPhase = currentPhase;
-        long duration = System.currentTimeMillis() - phaseStartTime;
-
-        Log.i(TAG, String.format("Fahrzyklus: %s → %s (Dauer: %ds)", oldPhase, newPhase, duration / 1000));
-
-        currentPhase = newPhase;
-        phaseStartTime = System.currentTimeMillis();
-
-        if (listener != null) {
-            listener.onPhaseChange(oldPhase, newPhase, duration);
+    private void onCoolant(double c) {
+        if (Double.isNaN(firstCoolant)) {
+            firstCoolant = c;
+            warmAtStart = c >= WARM_C;
         }
-        return true;
+        lastCoolant = c;
+        minCoolant = Double.isNaN(minCoolant) ? c : Math.min(minCoolant, c);
+        maxCoolant = Double.isNaN(maxCoolant) ? c : Math.max(maxCoolant, c);
+        if (phase != Phase.WARM && c >= WARM_C) {
+            phase = Phase.WARM;
+        } else if (phase == Phase.WARM && c < COLD_RESET_C) {
+            phase = Phase.COLD;
+        } else if (phase == Phase.NO_DATA) {
+            phase = Phase.COLD;
+        }
+        // Warm-up-Zyklus: ab dem tiefsten Wert um ≥ 22 K gestiegen und mindestens 71 °C erreicht
+        if (c >= WARM_C && c - minCoolant >= WARMUP_RISE_K) warmupCycle = true;
     }
 
-    /** Liefert alle Phasen mit Dauer seit Start (für Logging/Export). */
-    public Map<Phase, Long> getPhaseDurations() {
-        Map<Phase, Long> result = new EnumMap<>(Phase.class);
-        long now = System.currentTimeMillis();
-        for (Phase p : Phase.values()) {
-            result.put(p, 0L);
-        }
-        // Vereinfacht: nur aktuelle Phase hat Dauer
-        result.put(currentPhase, now - phaseStartTime);
-        return result;
+    public synchronized Phase phase() {
+        return phase;
     }
 
-    /** Reset für neue Fahrt. */
-    public void reset() {
-        currentPhase = Phase.COLD_START;
-        phaseStartTime = System.currentTimeMillis();
-        lastEct = null;
-        lastClosedLoop = null;
-        lastRpm = null;
-        lastSpeed = null;
+    /** Ein vollständiger Warm-up-Zyklus nach OBD-II-Definition wurde seit Verbindungsaufbau beobachtet. */
+    public synchronized boolean warmupCycleSeen() {
+        return warmupCycle;
+    }
+
+    /** Der Motor war beim ersten Wert schon betriebswarm. */
+    public synchronized boolean warmAtStart() {
+        return warmAtStart;
+    }
+
+    public synchronized long warmRunningMs() {
+        return warmRunningMs;
+    }
+
+    public synchronized long warmDrivingMs() {
+        return warmDrivingMs;
+    }
+
+    /** Hinweiszeile für den Mode-06-Bericht; null ohne Kühlmittelwert. */
+    public synchronized String summary() {
+        if (phase == Phase.NO_DATA) return null;
+        StringBuilder sb = new StringBuilder("Fahrzyklus seit Verbindungsaufbau (aus den Live-Werten): ");
+        String range = String.format(Locale.GERMANY, "Kühlmittel %.0f → %.0f °C (max. %.0f °C)", firstCoolant,
+                lastCoolant, maxCoolant);
+        if (warmupCycle) {
+            sb.append("Warmlauf bis Betriebstemperatur beobachtet");
+        } else if (warmAtStart) {
+            sb.append("Motor war beim Verbinden schon warm – Warmlauf nicht beobachtet");
+        } else if (maxCoolant >= WARM_C) {
+            sb.append("Betriebstemperatur erreicht, aber kein vollständiger Warmlauf (Anstieg unter ")
+                    .append(String.format(Locale.GERMANY, "%.0f K)", WARMUP_RISE_K));
+        } else {
+            sb.append(String.format(Locale.GERMANY, "Betriebstemperatur (%.0f °C) noch nicht erreicht", WARM_C));
+        }
+        sb.append(" · ").append(range);
+        if (maxCoolant >= WARM_C) {
+            sb.append(String.format(Locale.GERMANY, " · warm mit laufendem Motor %d min, davon Fahrt %d min",
+                    warmRunningMs / 60_000, warmDrivingMs / 60_000));
+        }
+        if (closedLoopSeen != null) {
+            sb.append(closedLoopSeen ? " · Lambdaregelung aktiv gesehen" : " · Lambdaregelung nicht aktiv gesehen");
+        }
+        sb.append('\n');
+        if (maxCoolant < WARM_C) {
+            sb.append("Katalysator- und Gemischmonitore laufen erst bei betriebswarmem Motor; „nicht gelaufen“ oder "
+                    + "Werte aus einem früheren Fahrzyklus sind daher zu erwarten.");
+        } else if (!warmupCycle && warmAtStart) {
+            sb.append("Die Monitorergebnisse können aus der Fahrt vor dem Verbinden stammen.");
+        } else {
+            sb.append("Ob die Monitore in diesem Zyklus schon gelaufen sind, zeigt „nicht gelaufen“ je Test.");
+        }
+        return sb.toString();
     }
 }
