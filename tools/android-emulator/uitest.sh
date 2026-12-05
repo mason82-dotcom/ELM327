@@ -144,19 +144,20 @@ terminal_ran = "ATIGN" in lines
 if not bad:
     print("  OK       kein gesperrter Befehl gesendet (" + ", ".join(blocked) + "), ATIGN protokolliert"
           if terminal_ran else "  SKIP     Terminal-Test lief nicht – Prüfung der gesperrten Befehle ohne Aussage")
-# 3) Verbinden liest keinen Fehlerspeicher: zwischen dem ATZ der Verbindung und der Marke AT@1 (MonitorUiTest
-#    storedCodesAreReadOnlyOnRequest, vor dem Klick auf DTC; die Apps senden AT@1 nie selbst) steht kein Mode 03.
+# 3) Verbinden liest keinen Fehlerspeicher: zwischen dem ATZ der Verbindung und der Marke AT@2 (MonitorUiTest
+#    storedCodesAreReadOnlyOnRequest, vor dem Klick auf DTC; die Apps senden AT@2 nie selbst – AT@1 gehört seit 1.17.0
+#    zur Adaptererkennung) steht kein Mode 03.
 #    Gegenprobe: dazwischen liegen Live-Abfragen (01…), sonst stünde die Marke nicht hinter einer Verbindung.
-if "AT@1" in lines:
-    mark = lines.index("AT@1")
+if "AT@2" in lines:
+    mark = lines.index("AT@2")
     start = max((i for i in range(mark) if lines[i] == "ATZ"), default=0)
     span = lines[start:mark]
     if "03" in span:
         print("  FEHLER   Mode 03 schon beim Verbinden gesendet (vor dem Klick auf DTC)"); bad = 1
     elif not any(l.startswith("01") for l in span):
-        print("  FEHLER   keine Live-Abfrage vor der Marke AT@1 – Prüfung „kein 03“ ohne Aussage"); bad = 1
+        print("  FEHLER   keine Live-Abfrage vor der Marke AT@2 – Prüfung „kein 03“ ohne Aussage"); bad = 1
     else:
-        print(f"  OK       kein Mode 03 beim Verbinden ({len(span)} Anfragen bis zur Marke AT@1)")
+        print(f"  OK       kein Mode 03 beim Verbinden ({len(span)} Anfragen bis zur Marke AT@2)")
 else:
     print("  SKIP     DTC-Test der Monitor-App lief nicht – Prüfung „kein 03 beim Verbinden“ entfällt")
 # 4) Getriebe live im 2-s-Takt (ADR-008): Abstand aufeinanderfolgender 21 30 derselben Verbindung (Lücken > 10 s =
