@@ -723,7 +723,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
                 : "Starttest: Zündung an, Motor aus, Test starten; bei „JETZT MOTOR STARTEN“ normal anlassen. "
                 + "Misst nur die Spannung am OBD-Stecker (ATRV).");
         starterText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        starterButton = button(STARTER_IDLE, v -> session.toggleStarterTest());
+        starterButton = button(StatusRules.STARTER_IDLE, v -> session.toggleStarterTest());
         starterButton.setContentDescription("Starter- und Batterietest starten oder abbrechen");
         LinearLayout content = column();
         content.addView(trimReport);
@@ -905,15 +905,16 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         boolean connected = session.isActive();
         for (Map.Entry<ObdSession.Op, List<Button>> e : opButtons.entrySet()) {
             boolean busy = Boolean.TRUE.equals(busyOps.get(e.getKey()));
+            boolean enabled = StatusRules.opEnabled(connected, busy);
             for (Button b : e.getValue()) {
-                b.setEnabled(connected && !busy);
-                b.setAlpha(connected && !busy ? 1f : 0.45f);
+                b.setEnabled(enabled);
+                b.setAlpha(StatusRules.alpha(enabled));
             }
         }
         if (dtcCancelButton != null) {
-            dtcCancelButton.setEnabled(connected && Boolean.TRUE.equals(busyOps.get(ObdSession.Op.DTC))
-                    && !session.isDtcCancellationPending());
-            dtcCancelButton.setAlpha(dtcCancelButton.isEnabled() ? 1f : 0.45f);
+            dtcCancelButton.setEnabled(StatusRules.dtcCancelEnabled(connected,
+                    Boolean.TRUE.equals(busyOps.get(ObdSession.Op.DTC)), session.isDtcCancellationPending()));
+            dtcCancelButton.setAlpha(StatusRules.alpha(dtcCancelButton.isEnabled()));
         }
         if (connectHint != null) connectHint.setVisibility(connected ? View.GONE : View.VISIBLE);
     }
@@ -924,9 +925,9 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (busState != null) {
             Boolean can = active ? session.protocolIsCan() : null;
             busState.setText(profile.busCheck(can));
-            busState.setTextColor(can != null && profile.expectCan && !can ? Palette.WARN : Palette.MUTED);
+            busState.setTextColor(StatusRules.busStateColor(can, profile.expectCan));
         }
-        connectButton.setText(active ? "Trennen" : "Verbinden");
+        connectButton.setText(StatusRules.connectButtonLabel(active));
         connectButton.setBackground(buttonBackground(active ? Palette.TAB : Palette.BUTTON, false));
         hostInput.setEnabled(!active);
         portInput.setEnabled(!active);
@@ -942,7 +943,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         status.setText(s.status);
         updateWifiHint(s.status);
         linkState.setText(s.status);
-        stats.setText(s.stats.isEmpty() ? "Keine Diagnosedaten" : s.stats);
+        stats.setText(StatusRules.statsText(s.stats));
         console.setText(TextLines.tail(s.console(), 60));
         for (ObdPid pid : ObdPid.defaultPids()) {
             String text = s.pidTexts.get(pid.pid);
@@ -966,8 +967,9 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     @Override
     public void onStatus(String text) {
         status.setText(text);
-        if (starterText != null && text != null && text.startsWith("Starttest:") && session.isStarterTestRunning()) {
-            starterText.setText(text.substring("Starttest: ".length()));
+        if (starterText != null) {
+            String starter = StatusRules.starterStatus(text, session.isStarterTestRunning());
+            if (starter != null) starterText.setText(starter);
         }
         linkState.setText(text);
         updateConnectionUi();
@@ -976,10 +978,9 @@ public final class DashboardActivity extends Activity implements ObdSession.List
 
     /** Nach fehlgeschlagener Verbindung: der häufigste Grund ist das falsche WLAN (Handy im Heimnetz statt beim Adapter). */
     private void updateWifiHint(String statusText) {
-        boolean failed = statusText != null && statusText.contains("fehlgeschlagen");
-        wifiHint.setVisibility(failed ? View.VISIBLE : View.GONE);
-        if (failed) wifiHint.setText("Tipp: Das Handy muss mit dem WLAN des ELM327-Adapters verbunden sein (Adresse "
-                + hostInput.getText().toString().trim() + "). Mobile Daten dürfen an bleiben.");
+        String hint = StatusRules.wifiHint(statusText, hostInput.getText().toString());
+        wifiHint.setVisibility(hint != null ? View.VISIBLE : View.GONE);
+        if (hint != null) wifiHint.setText(hint);
     }
 
     @Override
@@ -1105,7 +1106,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (idleState == null) return;
         String t = profile.idleText(lastRpm, lastSpeed);
         idleState.setText(t);
-        idleState.setTextColor(t.startsWith("Leerlauf plausibel") ? Palette.OK : Palette.WARN);
+        idleState.setTextColor(StatusRules.idleColor(t));
     }
 
     @Override
@@ -1126,7 +1127,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     public void onPassive(ObdSession.State s) {
         if (operating != null) {
             operating.setText(s.operatingText);
-            operating.setTextColor(s.operatingText.endsWith("–") ? Palette.MUTED : s.operatingColor);
+            operating.setTextColor(StatusRules.operatingColor(s.operatingText, s.operatingColor));
         }
         voltage.setText(s.voltageText);
         driveCycle.setText(s.driveCycleText == null ? "" : s.driveCycleText);
@@ -1143,25 +1144,18 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         trimStatus.setText(statusText);
     }
 
-    private static final String STARTER_IDLE = "Starttest";
-    private static final String STARTER_RUNNING = "Starttest abbrechen";
-
     @Override
     public void onBusy(ObdSession.Op op, boolean busy) {
         busyOps.put(op, busy);
         if (op == ObdSession.Op.STARTER && starterButton != null) {
-            starterButton.setText(busy ? STARTER_RUNNING : STARTER_IDLE);
-            if (busy) starterText.setText("Starttest läuft …");
+            starterButton.setText(StatusRules.starterButtonLabel(busy));
+            if (busy) starterText.setText(StatusRules.busyNote(op));
         }
         updateOpButtons();
         if (op == ObdSession.Op.DTC) showDtcBusy(busy);
-        if (op == ObdSession.Op.MISFIRE && busy) mode06Text.setText("Lese Mode 06 (Aussetzer) …");
-        if (op == ObdSession.Op.MONITOR_TESTS && busy) mode06Text.setText("Lese Mode-06-Monitortests …");
-        if (op == ObdSession.Op.INSPECTION && busy) inspectionText.setText("HU/AU-Vorcheck läuft …");
+        if (busy && (op == ObdSession.Op.MISFIRE || op == ObdSession.Op.MONITOR_TESTS)) mode06Text.setText(StatusRules.busyNote(op));
+        if (busy && op == ObdSession.Op.INSPECTION) inspectionText.setText(StatusRules.busyNote(op));
     }
-
-    private static final String DTC_READING = "Lese Fehlercodes 03 / 07 / 0A …";
-    private static final String DTC_CANCELLING = "DTC-Scan wird abgebrochen …";
 
     /**
      * DTC-Karte folgt dem Busy-Zustand statt Statustexten (Review #35–#37): STOP, Trennen und Neuverbinden enden
@@ -1169,14 +1163,8 @@ public final class DashboardActivity extends Activity implements ObdSession.List
      */
     private void showDtcBusy(boolean busy) {
         if (dtcState == null) return;
-        if (busy) {
-            dtcState.setText(session.isDtcCancellationPending() ? DTC_CANCELLING : DTC_READING);
-            return;
-        }
-        String shown = dtcState.getText().toString();
-        if (shown.equals(DTC_READING) || shown.equals(DTC_CANCELLING)) {
-            dtcState.setText("DTC-Scan ohne Ergebnis beendet. Zum Lesen erneut LESEN wählen.");
-        }
+        String text = StatusRules.dtcBusyText(busy, session.isDtcCancellationPending(), dtcState.getText().toString());
+        if (text != null) dtcState.setText(text);
     }
 
     @Override
@@ -1214,7 +1202,8 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (d != null) dtcDetails.setText(d);
         String m = results.get(ResultRouter.Target.MONITOR_TESTS);
         String a = results.get(ResultRouter.Target.MODE06);
-        if (a != null || m != null) mode06Text.setText((a != null ? a : "") + (a != null && m != null ? "\n\n" : "") + (m != null ? m : ""));
+        String mode06 = StatusRules.mode06Text(a, m);
+        if (mode06 != null) mode06Text.setText(mode06);
         String i = results.get(ResultRouter.Target.INSPECTION);
         if (i != null) inspectionText.setText(i);
         String t = results.get(ResultRouter.Target.TRIM);
