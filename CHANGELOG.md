@@ -2,6 +2,20 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
+## Version 1.18.0 (Monitor) / 0.26.0 (Dashboard): Service-Labor (nur Anzeige und Simulation)
+
+Keine neuen Befehle; `CommandSafety` unverändert. Beide Apps senden aus dem Service-Labor nichts an Adapter oder Fahrzeug
+([ADR-011](docs/adr-011-service-labor-anzeige.md), [ADR-010](docs/adr-010-service-aktionen-lab.md)).
+
+- **Service-Labor:** Monitor: Knopf „SERVICE-LABOR · NUR ANZEIGE“ unter dem DTC-Scan; Dashboard: Knopf „SERVICE-LABOR“
+  unter INFO. Zwei Einträge:
+  - **Schiebedach – nur Simulation:** Öffnen, Schließen, Kippen, Stopp und ein simuliertes Hindernis verändern nur ein
+    lokales Modell; jede Meldung steht als SIMULATION und „KEIN Befehl an ELM327 oder Fahrzeug“.
+  - **Serviceaktionen – Forschungsstand:** Fehlerlöschen, Schiebedach (SA 414, N70), Codierung, EEPROM und Stellglieder
+    mit Voraussetzungen und Grenzen. Keine Aktion ist ausführbar.
+- **Nicht enthalten:** der einmalige Mode-04-Weg aus dem alten PR #44 (Fehlerspeicher löschen). Mode 04, Codierung,
+  Stellglieder und Schreiben bleiben gesperrt.
+
 ## Version 1.17.2 (Monitor) / 0.25.2 (Dashboard): Barrierefreiheit Layout-Editor und eigenes LIVE-Layout
 
 Nur Dashboard; Monitor ohne Änderung (Version gleichgezogen). Keine neuen Befehle; `CommandSafety` unverändert.
