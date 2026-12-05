@@ -2,6 +2,33 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
+## Version 1.17.2 (Monitor) / 0.25.2 (Dashboard): Barrierefreiheit Layout-Editor und eigenes LIVE-Layout
+
+Nur Dashboard; Monitor ohne Änderung (Version gleichgezogen). Keine neuen Befehle; `CommandSafety` unverändert.
+
+- **Kontrast:** Knöpfe auf Signalfarbe (ENTFERNEN, LÖSCHEN, „+ WIDGET HINZUFÜGEN“) in dunkler Schrift – 11,7:1,
+  6,3:1 und 9,4:1 statt 1,3:1, 2,5:1 und 1,7:1. Leerer Instrumentenbogen und Verlaufsraster heller (3,6:1 statt 1,8:1).
+- **Layout-Editor:**
+  - Alle Knöpfe mindestens 48 dp hoch; Werkzeugleiste und ZURÜCK ohne feste Maße, auf dem Telefon zwei Zeilen à zwei
+    Knöpfe – große Systemschrift wird nicht mehr abgeschnitten.
+  - Widget-Zeile auf schmalen Bildschirmen zweizeilig: Titel und Rasterposition („Spalte 0 · Zeile 1 · 2 × 1“) oben,
+    BEARBEITEN/ENTFERNEN darunter. Ab 600 dp Breite (Radio quer) einzeilig.
+  - TalkBack: Widget-Zeile als ein Element („Kachel Spannung, PID 42, Spalte 0, Zeile 1, Breite 2, Höhe 1“), Knöpfe
+    „Widget „Spannung“ bearbeiten/entfernen“; LIVE-Seite und Gang-Anzeige als Schalter mit Zustand. Sichtbar heißt der
+    Umschalter jetzt „LIVE-Seite: eigenes Layout“ bzw. „LIVE-Seite: Standard“.
+  - Dialoge bleiben bei einem Fehler offen, der Fehler steht am betroffenen Feld, Eingaben bleiben erhalten (vorher
+    nur ein Hinweis und alles weg). Gilt auch für den JSON-Import.
+  - Beschriftungen sind mit den Feldern verknüpft; Raster als Spalte, Zeile, Breite, Höhe statt X/Y/W/H; Felder
+    mindestens 48 dp hoch. Die Liste folgt der Rasterreihenfolge wie die LIVE-Seite.
+- **Eigenes LIVE-Layout:**
+  - Kachel im Warn- oder Alarmbereich zeigt zusätzlich „WARNUNG“/„ALARM“ und einen farbigen Rahmen (vorher nur die
+    Schriftfarbe); TalkBack liest die Kachel als ein Element: „Spannung: 15,2 V, Warnbereich“.
+  - Verlauf mit Vorlesetext („Verlauf Drehzahl, 0 bis 7000 U/min, zuletzt 850 U/min“), Achsenschrift folgt der
+    Systemschriftgröße.
+  - Viele Zeilen werden nicht mehr unlesbar klein gestaucht: die Seite wird dann scrollbar.
+- **Start:** Die Layout-Einstellungen werden zu Beginn im Hintergrund vorgeladen (weniger Wartezeit auf dem
+  Hauptthread beim Kaltstart, z. B. Radio-Autostart).
+
 ## Version 1.17.1 (Monitor) / 0.25.1 (Dashboard): Korrekturen aus dem Review von 1.17.0
 
 Keine neuen Befehle; `CommandSafety` unverändert.
