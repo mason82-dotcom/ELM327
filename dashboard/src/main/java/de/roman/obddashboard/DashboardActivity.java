@@ -83,8 +83,27 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     private final Map<TrendView, Integer> customTrends = new HashMap<>();
     /** Drehzahlmesser mit Gang-Anzeige (im eigenen Layout je Instrument abschaltbar). */
     private final List<GaugeView> badgeGauges = new ArrayList<>();
-    /** Warn-/Alarmschwellen der Kacheln im eigenen Layout (ohne Eintrag: keine Farbe). */
-    private final Map<TextView, DashboardLayout.TileWidgetConfig> tileThresholds = new HashMap<>();
+    /** Kacheln des eigenen Layouts (Wertfeld → Kachel mit Titel, Schwellen und Zustandsanzeige). */
+    private final Map<TextView, CustomTile> customTiles = new HashMap<>();
+
+    /**
+     * Kachel des eigenen Layouts: ein Element für TalkBack („Titel: Wert, Warnbereich“); Warn-/Alarmzustand nicht nur
+     * per Farbe, sondern zusätzlich als Text „WARNUNG“/„ALARM“ und farbiger Rahmen.
+     */
+    private static final class CustomTile {
+        final String title;
+        final LinearLayout card;
+        final TextView state;
+        final DashboardLayout.TileWidgetConfig cfg;
+        GaugeScale.Zone zone = GaugeScale.Zone.NORMAL;
+
+        CustomTile(String title, LinearLayout card, TextView state, DashboardLayout.TileWidgetConfig cfg) {
+            this.title = title;
+            this.card = card;
+            this.state = state;
+            this.cfg = cfg;
+        }
+    }
 
     // Views (werden bei jeder Konfigurationsänderung neu aufgebaut)
     private final Map<Page, View> pages = new EnumMap<>(Page.class);
@@ -113,6 +132,10 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // ANR-Vorsorge (Kaltstart, Radio-Autostart): getSharedPreferences startet das Lesen der Datei sofort in einem
+        // eigenen Thread. Früh anstoßen, damit es parallel zum übrigen onCreate läuft und DashboardManager unten
+        // nicht auf die Platte warten muss.
+        DashboardManager.preload(this);
         for (TrendSpec t : TrendSpec.ALL) trends.put(t.pid, new TrendBuffer(TREND_POINTS));
         controller = new AnalysisController(this, PREFS, 500);
         if (savedInstanceState != null) {
@@ -122,10 +145,10 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         session.attachTestPlan(this);
         session.attachStores(this);
         session.setWarningsEnabled(true);   // Kühlmittel-/Bordnetz-/Getriebeölwarnungen mit Ton (auch im Hintergrund)
-        customLive = new DashboardManager(this).liveLayout();
         session.setTransmissionLiveEnabled(true);   // ADR-008: Gang und ATF im Live-Takt
         // ADR-004: Testfreigabe aus den Einstellungen, ausgeliefert aus
         session.setAdr004Enabled(getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_ADR004, false));
+        customLive = new DashboardManager(this).liveLayout();   // Datei ist oben schon vorgeladen
         buildUi();
     }
 
@@ -201,7 +224,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         pages.clear(); tabs.clear(); gauges.clear(); tiles.clear(); valueRows.clear(); trendButtons.clear(); opButtons.clear();
         customTrends.clear();
         badgeGauges.clear();
-        tileThresholds.clear();
+        customTiles.clear();
         operating = null;
         idleState = null;
         String host = hostInput != null ? hostInput.getText().toString() : null;
@@ -450,7 +473,9 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         logActions.addView(button("CSV EXPORT", v -> session.exportCsv(this)), weighted());
         logActions.addView(button("NEUES LOG", v -> session.startNewLog()), weighted());
         logActions.addView(button("PRÜFPLAN", v -> show(Page.PLAN)), weighted());
-        logActions.addView(button("LAYOUT", v -> CustomDashboardActivity.start(this)), weighted());
+        Button layout = button("LAYOUT", v -> CustomDashboardActivity.start(this));
+        layout.setContentDescription("Layout-Editor öffnen");
+        logActions.addView(layout, weighted());
         page.addView(logActions);
         android.widget.CheckBox adr004 = new android.widget.CheckBox(this);
         adr004.setText("Herstellerabfragen nach ADR-004 (Test): Getriebe-Kennung 1A 86 und Getriebe-Fehler 18 02 FF 00 – Knopf unter ANALYSE");
@@ -770,7 +795,10 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     private void showTrend() {
         TrendSpec spec = TrendSpec.of(trendPid);
         if (trendTitle != null) trendTitle.setText(spec.label.toUpperCase(java.util.Locale.GERMANY) + "  ·  letzte " + TREND_POINTS + " Werte");
-        if (trendView != null) trendView.show(trends.get(spec.pid), spec.min, spec.max, spec.unit);
+        if (trendView != null) {
+            trendView.setTitle(spec.label);
+            trendView.show(trends.get(spec.pid), spec.min, spec.max, spec.unit);
+        }
         for (Map.Entry<Integer, Button> e : trendButtons.entrySet()) {
             boolean sel = e.getKey() == spec.pid;
             e.getValue().setBackground(buttonBackground(sel ? Palette.BUTTON : Palette.TAB, sel));
@@ -972,6 +1000,8 @@ public final class DashboardActivity extends Activity implements ObdSession.List
             if (pid == TransmissionLive.KEY_ATF) {
                 tile.setContentDescription(ATF_TILE + ": " + (off ? transmissionNote : text));
             }
+            CustomTile custom = customTiles.get(tile);
+            if (custom != null) describeTile(custom, text);
         }
         if (pid == TransmissionLive.KEY_GEAR) {
             for (GaugeView rpm : badgeGauges) rpm.setBadge(text);
@@ -985,15 +1015,35 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         for (TextView tile : tiles.get(TransmissionLive.KEY_ATF)) tile.setTextColor(color);
     }
 
-    /** Kacheln des eigenen Layouts mit Schwellen einfärben (wie die Zonen der Instrumente); NaN = ohne Wert. */
+    /**
+     * Kacheln des eigenen Layouts mit Schwellen einfärben (wie die Zonen der Instrumente); NaN = ohne Wert. Der Zustand
+     * steht zusätzlich als Text in der Kachel und im Vorlesetext (nie nur Farbe).
+     */
     private void colorTiles(int pid, double value) {
         for (TextView tile : tiles.get(pid)) {
-            DashboardLayout.TileWidgetConfig cfg = tileThresholds.get(tile);
-            if (cfg == null) continue;
-            GaugeScale.Zone zone = GaugeScale.zone(value, cfg.warnFrom, cfg.alarmFrom);
-            tile.setTextColor(zone == GaugeScale.Zone.ALARM ? Palette.ALARM
-                    : zone == GaugeScale.Zone.WARN ? Palette.WARN : Palette.LIGHT);
+            CustomTile custom = customTiles.get(tile);
+            if (custom == null || (Double.isNaN(custom.cfg.warnFrom) && Double.isNaN(custom.cfg.alarmFrom))) continue;
+            GaugeScale.Zone zone = GaugeScale.zone(value, custom.cfg.warnFrom, custom.cfg.alarmFrom);
+            int color = zone == GaugeScale.Zone.ALARM ? Palette.ALARM
+                    : zone == GaugeScale.Zone.WARN ? Palette.WARN : Palette.LIGHT;
+            tile.setTextColor(color);
+            if (zone == custom.zone) continue;
+            custom.zone = zone;
+            String label = A11yText.tileStateLabel(zone);
+            custom.state.setText(label);
+            custom.state.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!label.isEmpty()) {
+                // Kurztext auf Signalfläche in dunkler Schrift (wie „Ton aus“ in der Warnleiste)
+                custom.state.setBackground(signalBackground(color));
+                custom.state.setTextColor(Palette.textOn(color));
+            }
+            custom.card.setBackground(zone == GaugeScale.Zone.NORMAL ? cardBackground() : zoneCardBackground(color));
+            describeTile(custom, tile.getText().toString());
         }
+    }
+
+    private void describeTile(CustomTile custom, String valueText) {
+        custom.card.setContentDescription(A11yText.tile(custom.title, valueText, custom.zone));
     }
 
     /**
@@ -1024,7 +1074,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         TrendBuffer t = trends.get(pid);
         if (t != null) {
             t.add(value);
-            if (pid == trendPid && page == Page.GRAPH) trendView.invalidate();
+            if (pid == trendPid && page == Page.GRAPH) trendView.dataChanged();
             if (page == Page.LIVE) invalidateCustomTrends(pid);
         }
     }
@@ -1032,7 +1082,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     /** Graph-Widgets des eigenen Layouts mit dieser PID neu zeichnen. */
     private void invalidateCustomTrends(int pid) {
         for (Map.Entry<TrendView, Integer> e : customTrends.entrySet()) {
-            if (e.getValue() == pid) e.getKey().invalidate();
+            if (e.getValue() == pid) e.getKey().dataChanged();
         }
     }
 
@@ -1048,7 +1098,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         TrendBuffer t = trends.get(pid);
         if (t != null) {
             t.addGap();
-            if (pid == trendPid && trendView != null) trendView.invalidate();
+            if (pid == trendPid && trendView != null) trendView.dataChanged();
             if (page == Page.LIVE) invalidateCustomTrends(pid);
         }
     }
@@ -1282,6 +1332,20 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         return d;
     }
 
+    /** Kachelrahmen in Zustandsfarbe (Warn-/Alarmbereich), zusätzlich zum Text „WARNUNG“/„ALARM“. */
+    private GradientDrawable zoneCardBackground(int color) {
+        GradientDrawable d = cardBackground();
+        d.setStroke(dp(3), color);
+        return d;
+    }
+
+    private GradientDrawable signalBackground(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(6));
+        return d;
+    }
+
     private GradientDrawable muteBackground() {
         GradientDrawable d = new GradientDrawable();
         d.setColor(0x33FFFFFF);
@@ -1344,6 +1408,16 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         for (DashboardLayout.Widget w : customLive.widgets) {
             byRow.computeIfAbsent(w.gridY, k -> new ArrayList<>()).add(w);
         }
+        // Viele Zeilen (z. B. am Radio, 600 dp hoch): statt die Widgets unlesbar klein zu stauchen, Zeilen mit fester
+        // Mindesthöhe und die Seite scrollbar. Passt alles, bleibt es wie bisher (Zeilen teilen sich die Höhe).
+        int units = 0;
+        for (List<DashboardLayout.Widget> rowWidgets : byRow.values()) {
+            int h = 1;
+            for (DashboardLayout.Widget w : rowWidgets) h = Math.max(h, w.gridH);
+            units += h;
+        }
+        int available = getResources().getConfiguration().screenHeightDp - CUSTOM_LIVE_CHROME_DP;
+        boolean scroll = units * CUSTOM_ROW_MIN_DP > available;
         for (List<DashboardLayout.Widget> rowWidgets : byRow.values()) {
             rowWidgets.sort((a, b) -> Integer.compare(a.gridX, b.gridX));
             LinearLayout r = row();
@@ -1356,7 +1430,8 @@ public final class DashboardActivity extends Activity implements ObdSession.List
                 r.addView(buildWidgetView(w), lp);
                 height = Math.max(height, w.gridH);
             }
-            page.addView(r, new LinearLayout.LayoutParams(-1, 0, height));
+            page.addView(r, scroll ? new LinearLayout.LayoutParams(-1, dp(CUSTOM_ROW_MIN_DP * height))
+                    : new LinearLayout.LayoutParams(-1, 0, height));
         }
         // Betriebszustand und Leerlauf wie auf der Standardseite (onPassive/updateIdle schreiben hinein)
         LinearLayout foot = row();
@@ -1371,8 +1446,16 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         note.setGravity(Gravity.END);
         foot.addView(note, new LinearLayout.LayoutParams(-2, -2));
         page.addView(foot);
-        return page;
+        if (!scroll) return page;
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.addView(page);
+        return scrollView;
     }
+
+    /** Mindesthöhe je Rastereinheit im eigenen Layout, darunter wird die Seite scrollbar. */
+    private static final int CUSTOM_ROW_MIN_DP = 100;
+    /** Grob: Kopfzeile, Reiter und Fußzeile, die von der Bildschirmhöhe abgehen. */
+    private static final int CUSTOM_LIVE_CHROME_DP = 190;
 
     private View buildWidgetView(DashboardLayout.Widget w) {
         switch (w.type) {
@@ -1415,12 +1498,26 @@ public final class DashboardActivity extends Activity implements ObdSession.List
                 ? (DashboardLayout.TileWidgetConfig) w.config : DashboardLayout.TileWidgetConfig.createDefault();
         LinearLayout card = card();
         card.setGravity(Gravity.CENTER);
-        card.addView(text(w.title, 12, Palette.MUTED));
+        TextView title = text(w.title, 12, Palette.MUTED);
+        card.addView(title);
         TextView v = text(ObdSession.INVALID_TEXT, cfg.textSizeSp, Palette.LIGHT);
         v.setTypeface(Typeface.DEFAULT_BOLD);
         tiles.put(pid, v);
-        if (!Double.isNaN(cfg.warnFrom) || !Double.isNaN(cfg.alarmFrom)) tileThresholds.put(v, cfg);
         card.addView(v);
+        TextView state = text("", 12, Palette.ON_SIGNAL);
+        state.setTypeface(Typeface.DEFAULT_BOLD);
+        state.setPadding(dp(6), dp(1), dp(6), dp(1));
+        state.setVisibility(View.GONE);
+        card.addView(state, new LinearLayout.LayoutParams(-2, -2));
+        // Eine Kachel = ein TalkBack-Element: Titel, Wert und Zustand stehen im Vorlesetext der Karte
+        for (View child : new View[]{title, v, state}) {
+            child.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        if (Build.VERSION.SDK_INT >= 28) card.setScreenReaderFocusable(true);
+        CustomTile custom = new CustomTile(w.title, card, state, cfg);
+        customTiles.put(v, custom);
+        describeTile(custom, ObdSession.INVALID_TEXT);
         return card;
     }
 
@@ -1444,6 +1541,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         // Ergibt der eigene Bereich kein Max über dem Min (z. B. nur Y-Min über dem Standard-Max), gelten beide
         // Standardwerte (vorher min > max)
         double[] range = cfg.range(spec.min, spec.max);
+        view.setTitle(w.title);
         view.show(buffer, range[0], range[1], spec.unit);
         customTrends.put(view, pid);
         LinearLayout card = column();

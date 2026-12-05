@@ -27,6 +27,14 @@ public final class DashboardManager {
     private List<DashboardLayout> layouts = new ArrayList<>();
     private String activeLayoutId = null;
 
+    /**
+     * Prefs-Datei im Hintergrund vorladen (ANR-Vorsorge beim Kaltstart): {@code getSharedPreferences} liest die Datei
+     * in einem eigenen Thread; erst der erste Lesezugriff wartet darauf. Früh in onCreate aufrufen, ohne zu lesen.
+     */
+    public static void preload(Context context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
     public DashboardManager(Context context) {
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         load();
