@@ -35,11 +35,19 @@ public final class CsvLogger {
 
     private final CsvLogWriter writer = new CsvLogWriter(MAX_BYTES, KEEP_FILES, FLUSH_INTERVAL_MS);
     private final Notice notice;
+    /** Monotone Uhr in ms für die Schreibregeln (Flush, Wiederholung); in Tests ersetzbar. */
+    private final java.util.function.LongSupplier monotonicMs;
     /** Nur unter dem Objekt-Lock verwenden (SimpleDateFormat ist nicht thread-safe). */
     private final SimpleDateFormat timestampFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.GERMANY);
 
     public CsvLogger(Notice notice) {
+        this(notice, SystemClock::elapsedRealtime);
+    }
+
+    /** @param monotonicMs monotone Uhr in ms (die Sitzung reicht ihre {@link SessionRuntime}-Uhr durch) */
+    CsvLogger(Notice notice, java.util.function.LongSupplier monotonicMs) {
         this.notice = notice;
+        this.monotonicMs = monotonicMs;
     }
 
     /** App-eigener Ordner für die Logs (ohne Speicherberechtigung). */
@@ -58,7 +66,7 @@ public final class CsvLogger {
             ts = timestampFormat.format(new Date(epochMs));
         }
         String row = CsvLogWriter.formatRow(ts, pid, value, latencyMs, raw);
-        switch (writer.append(row, epochMs, SystemClock.elapsedRealtime())) {
+        switch (writer.append(row, epochMs, monotonicMs.getAsLong())) {
             case STARTED -> notice.post("CSV-Log: " + writer.currentFile());
             case LIMIT_REACHED -> notice.post("CSV-Log hat " + (MAX_BYTES / (1024 * 1024))
                     + " MB erreicht – weiter in " + writer.currentFile());

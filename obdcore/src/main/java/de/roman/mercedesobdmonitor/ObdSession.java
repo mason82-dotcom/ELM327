@@ -6,6 +6,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.net.SocketTimeoutException;
@@ -140,7 +141,7 @@ public final class ObdSession {
 
     /** Wird beim Verbinden neu befüllt und parallel vom Polling gelesen. */
     private final List<ObdPid> activePids = new CopyOnWriteArrayList<>();
-    private final CsvLogger csv = new CsvLogger(this::append);
+    private final CsvLogger csv = new CsvLogger(this::append, this::clockNow);
     private final Map<Integer, Double> latestValues = new ConcurrentHashMap<>();
     private final Map<Integer, Long> latestSequences = new ConcurrentHashMap<>();
     /** Zeitpunkt (elapsedRealtime) des letzten frischen Werts je PID; Grundlage des Alterslimits. */
@@ -312,16 +313,21 @@ public final class ObdSession {
      * @return false, wenn gerade eine Diagnose läuft und nicht verbunden wurde
      */
     public boolean connect(Context context, String host, int port) {
-        return start(context, host, port, null);
+        return start(SessionHost.of(context), host, port, null);
     }
 
     /** Nur für Tests: Sitzung ohne Android-Context über einen frei gewählten Transport (z. B. {@code ElmFake}). */
     boolean startForTest(String host, int port, ElmLink.Opener transport) {
-        return start(null, host, port, transport);
+        return start(SessionHost.NONE, host, port, transport);
+    }
+
+    /** Nur für Tests: wie {@link #startForTest(String, int, ElmLink.Opener)}, aber mit eigenen Ordnern. */
+    boolean startForTest(SessionHost env, String host, int port, ElmLink.Opener transport) {
+        return start(env, host, port, transport);
     }
 
     /** @param transport Bluetooth-Öffner oder null für WLAN; gilt erst, wenn der Start angenommen ist (Review). */
-    private boolean start(Context context, String host, int port, ElmLink.Opener transport) {
+    private boolean start(SessionHost env, String host, int port, ElmLink.Opener transport) {
         if (exclusiveRequest.get()) {
             toast("Diagnosevorgang läuft gerade");
             return false;
@@ -330,10 +336,9 @@ public final class ObdSession {
         // Ein noch laufender Aufbau der alten Sitzung (Bluetooth bis 8 s) endet sofort (Review).
         replaceTransport(transport);
         // Application-Context: ConnectivityManager hielt auf älteren Android-Versionen die Activity fest.
-        if (context != null) {   // null nur in Tests (startForTest), dort gibt es weder Netzwerkdienst noch Logordner
-            connectivity = context.getApplicationContext().getSystemService(ConnectivityManager.class);
-            csv.setDirectory(CsvLogger.logDirectory(context.getApplicationContext()));
-        }
+        connectivity = env.connectivity();
+        File logDir = env.logDirectory();
+        if (logDir != null) csv.setDirectory(logDir);
         // Sitzungswechsel und Live-Invalidierung teilen denselben kurzen Lock:
         // ein alter Poll-Thread darf keine Werte der neuen Sitzung leeren.
         final int session;
@@ -386,7 +391,7 @@ public final class ObdSession {
             toast(e.getMessage());
             return false;
         }
-        return start(context, opener.describe(), 0, opener);
+        return start(SessionHost.of(context), opener.describe(), 0, opener);
     }
 
     /** Kennung der aktuellen Sitzung; ändert sich mit jedem Verbinden und Trennen (Analyse erkennt neue Verbindungen). */
@@ -689,7 +694,7 @@ public final class ObdSession {
      *                   CSV; weitere Werte derselben Antwort (Gang neben ATF) zählen nicht doppelt
      * @return false nach einem Sitzungswechsel (dann wurde nichts veröffentlicht)
      */
-    private boolean publishLive(int session, ObdPid pid, double value, String text, long latency, String raw,
+    boolean publishLive(int session, ObdPid pid, double value, String text, long latency, String raw,
             boolean ownRequest) {
         if (ownRequest) {
             samples.incrementAndGet();
@@ -1054,7 +1059,12 @@ public final class ObdSession {
 
     /** Ablage im App-Speicher: Verlauf der Gemischadaption und des Katalysators (Mode 06). */
     public void attachStores(Context context) {
-        java.io.File dir = context.getApplicationContext().getFilesDir();
+        attachStores(SessionHost.of(context));
+    }
+
+    void attachStores(SessionHost env) {
+        java.io.File dir = env.filesDir();
+        if (dir == null) return;
         mixtureFile = new java.io.File(dir, "gemischadaption.txt");
         catalystFile = new java.io.File(dir, "katalysator.txt");
         // Ablage der verworfenen Kennungssuche (ADR-007, bis 1.13.x) aufräumen
@@ -1709,7 +1719,12 @@ public final class ObdSession {
 
     /** Prüfplan aus dem App-Speicher laden (einmal je App-Start); danach speichert jedes Ergebnis mit. */
     public void attachTestPlan(Context context) {
-        testPlan.attach(context.getApplicationContext().getFilesDir());
+        attachTestPlan(SessionHost.of(context));
+    }
+
+    void attachTestPlan(SessionHost env) {
+        java.io.File dir = env.filesDir();
+        if (dir != null) testPlan.attach(dir);
     }
 
     private void recordForPlan(Op op, String message) {
