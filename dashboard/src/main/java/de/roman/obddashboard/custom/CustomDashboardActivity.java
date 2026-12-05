@@ -20,6 +20,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import de.roman.obddashboard.Palette;
+import de.roman.obddashboard.TrendSpec;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -200,9 +201,9 @@ public final class CustomDashboardActivity extends Activity {
         content.addView(label("Titel"));
         content.addView(titleInput);
 
-        // PID(s)
+        // PID (eine je Widget)
         EditText pidInput = input(editIndex >= 0 ? currentLayout.widgets.get(editIndex).pidRef : "0C");
-        pidInput.setHint("PID(s) als Hex, kommagetrennt (z. B. 0C oder 06,07,08,09)");
+        pidInput.setHint("PID als Hex (z. B. 0C)");
         pidInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         content.addView(label("PID-Referenz"));
         content.addView(pidInput);
@@ -247,12 +248,21 @@ public final class CustomDashboardActivity extends Activity {
                 Toast.makeText(this, "Titel und PID-Referenz erforderlich – nicht übernommen", Toast.LENGTH_LONG).show();
                 return;
             }
+            if (pidRef.contains(",")) {
+                Toast.makeText(this, "Nur eine PID je Widget – nicht übernommen", Toast.LENGTH_LONG).show();
+                return;
+            }
             if (DashboardLayout.knownPid(DashboardLayout.firstPid(pidRef)) == null) {
                 Toast.makeText(this, "PID " + pidRef + " wird nicht live gelesen – nicht übernommen",
                         Toast.LENGTH_LONG).show();
                 return;
             }
-            DashboardLayout.WidgetConfig config = parseConfig(type, configInputs, existing, pidRef);
+            String invalid = invalidInput(type, configInputs, pidRef);
+            if (invalid != null) {
+                Toast.makeText(this, invalid + " – nicht übernommen", Toast.LENGTH_LONG).show();
+                return;
+            }
+            DashboardLayout.WidgetConfig config = parseConfig(type, configInputs);
             DashboardLayout.Widget widget = new DashboardLayout.Widget(type, title, pidRef, gx, gy, gw, gh, config);
             if (editIndex >= 0) {
                 currentLayout.widgets.set(editIndex, widget);
@@ -303,13 +313,20 @@ public final class CustomDashboardActivity extends Activity {
         } else if (type == DashboardLayout.Widget.Type.TILE) {
             DashboardLayout.TileWidgetConfig cfg = existing instanceof DashboardLayout.TileWidgetConfig
                     ? (DashboardLayout.TileWidgetConfig) existing
-                    : DashboardLayout.TileWidgetConfig.createDefault(0x0C);
-            // Die Kachel zeigt den Text der Sitzung (Wert mit Einheit); einstellbar ist nur die Schriftgröße.
+                    : DashboardLayout.TileWidgetConfig.createDefault();
+            // Die Kachel zeigt den Text der Sitzung (Wert mit Einheit); einstellbar sind Schriftgröße und Farbe ab
+            // einer Warn-/Alarmschwelle (wie die Zonen der Rundinstrumente).
             EditText sizeInput = input(String.valueOf(cfg.textSizeSp));
             sizeInput.setHint("Textgröße (sp)");
             sizeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-            container.addView(label("Textgröße (sp)")); container.addView(sizeInput);
-            in.fields.add(sizeInput);
+            EditText warnInput = input(number(cfg.warnFrom));
+            warnInput.setHint("leer = keine Warnfarbe");
+            EditText alarmInput = input(number(cfg.alarmFrom));
+            alarmInput.setHint("leer = keine Alarmfarbe");
+            container.addView(label("Textgröße (sp, 10–48)")); container.addView(sizeInput);
+            container.addView(label("Warnfarbe ab")); container.addView(warnInput);
+            container.addView(label("Alarmfarbe ab")); container.addView(alarmInput);
+            in.fields.add(sizeInput); in.fields.add(warnInput); in.fields.add(alarmInput);
         } else {
             DashboardLayout.GraphOverlayConfig cfg = existing instanceof DashboardLayout.GraphOverlayConfig
                     ? (DashboardLayout.GraphOverlayConfig) existing
@@ -318,7 +335,7 @@ public final class CustomDashboardActivity extends Activity {
             minInput.setHint("leer = wie GRAPH-Seite");
             EditText maxInput = input(number(cfg.max));
             maxInput.setHint("leer = wie GRAPH-Seite");
-            container.addView(label("Verlauf der ersten PID (Drehzahl, Tempo, Kühlmittel, Last oder Trims)"));
+            container.addView(label("Verlauf einer PID (Drehzahl, Tempo, Kühlmittel, Last oder Trims)"));
             container.addView(label("Y-Min")); container.addView(minInput);
             container.addView(label("Y-Max")); container.addView(maxInput);
             in.fields.add(minInput); in.fields.add(maxInput);
@@ -341,26 +358,41 @@ public final class CustomDashboardActivity extends Activity {
         }
     }
 
-    private DashboardLayout.WidgetConfig parseConfig(DashboardLayout.Widget.Type type, ConfigInputs in,
-            DashboardLayout.WidgetConfig existing, String pidRef) {
+    /** Feld mit Text, der keine Zahl ist (leer ist erlaubt). */
+    private static boolean notANumber(EditText e) {
+        return !e.getText().toString().trim().isEmpty() && Double.isNaN(decimal(e));
+    }
+
+    /** Grund, die Eingabe abzuweisen, oder null. */
+    private static String invalidInput(DashboardLayout.Widget.Type type, ConfigInputs in, String pidRef) {
+        List<EditText> f = in.fields;
+        int firstNumber = type == DashboardLayout.Widget.Type.GRAPH_OVERLAY ? 0 : 1;
+        for (int i = firstNumber; i < f.size(); i++) {
+            if (notANumber(f.get(i))) return "Ungültige Zahl „" + f.get(i).getText().toString().trim() + "“";
+        }
+        if (type == DashboardLayout.Widget.Type.GRAPH_OVERLAY) {
+            TrendSpec spec = TrendSpec.of(DashboardLayout.firstPid(pidRef));
+            DashboardLayout.GraphOverlayConfig cfg = new DashboardLayout.GraphOverlayConfig(decimal(f.get(0)),
+                    decimal(f.get(1)));
+            if (!cfg.rangeValid(spec.min, spec.max)) {
+                return "Y-Max muss über Y-Min liegen (Standard " + number(spec.min) + " bis " + number(spec.max) + ")";
+            }
+        }
+        return null;
+    }
+
+    private DashboardLayout.WidgetConfig parseConfig(DashboardLayout.Widget.Type type, ConfigInputs in) {
         List<EditText> f = in.fields;
         if (type == DashboardLayout.Widget.Type.GAUGE) {
-            return new DashboardLayout.GaugeWidgetConfig(Math.max(0, Math.min(3, parseInt(f.get(0), 0))),
+            // Dezimalstellen klemmt der Konstruktor auf 0–3
+            return new DashboardLayout.GaugeWidgetConfig(parseInt(f.get(0), 0),
                     decimal(f.get(1)), decimal(f.get(2)), in.flags[0]);
         }
         if (type == DashboardLayout.Widget.Type.TILE) {
-            DashboardLayout.TileWidgetConfig old = existing instanceof DashboardLayout.TileWidgetConfig
-                    ? (DashboardLayout.TileWidgetConfig) existing : DashboardLayout.TileWidgetConfig.createDefault(0x0C);
-            int size = Math.max(10, Math.min(48, parseInt(f.get(0), 18)));
-            return new DashboardLayout.TileWidgetConfig(old.decimals, old.prefix, old.suffix, old.warnFrom,
-                    old.alarmFrom, size);
+            // Schriftgröße klemmt der Konstruktor auf 10–48 sp
+            return new DashboardLayout.TileWidgetConfig(decimal(f.get(1)), decimal(f.get(2)), parseInt(f.get(0), 18));
         }
-        DashboardLayout.GraphOverlayConfig old = existing instanceof DashboardLayout.GraphOverlayConfig
-                ? (DashboardLayout.GraphOverlayConfig) existing : DashboardLayout.GraphOverlayConfig.createDefault();
-        // PIDs des Verlaufs kommen aus der PID-Referenz des Widgets (vorher ein zweites, abweichendes Feld)
-        String[] pids = pidRef.split("\\s*,\\s*");
-        return new DashboardLayout.GraphOverlayConfig(pids, decimal(f.get(0)), decimal(f.get(1)), old.showGrid,
-                old.showLegend);
+        return new DashboardLayout.GraphOverlayConfig(decimal(f.get(0)), decimal(f.get(1)));
     }
 
     private void removeWidget(int index) {
@@ -426,16 +458,18 @@ public final class CustomDashboardActivity extends Activity {
         builder.setView(input);
         builder.setPositiveButton("IMPORTIEREN", (d, w) -> {
             String json = input.getText().toString().trim();
-            DashboardLayout imported = manager.importLayout(json);
-            if (imported != null) {
-                manager.setActive(imported.id);
-                Intent intent = new Intent(this, CustomDashboardActivity.class);
-                intent.putExtra(EXTRA_LAYOUT_ID, imported.id);
-                startActivity(intent);
-                finish();
-            } else {
-                Toast.makeText(this, "Import fehlgeschlagen (ungültiges Layout)", Toast.LENGTH_LONG).show();
+            DashboardLayout imported;
+            try {
+                imported = manager.importLayout(json);
+            } catch (DashboardManager.ImportException e) {
+                Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
+                return;
             }
+            manager.setActive(imported.id);
+            Intent intent = new Intent(this, CustomDashboardActivity.class);
+            intent.putExtra(EXTRA_LAYOUT_ID, imported.id);
+            startActivity(intent);
+            finish();
         });
         builder.setNegativeButton("ABBRECHEN", null);
         builder.show();

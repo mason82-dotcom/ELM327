@@ -81,14 +81,17 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     private String customLiveBuiltFrom;
     /** Kurven der Graph-Widgets im eigenen Layout: Ansicht → PID. */
     private final Map<TrendView, Integer> customTrends = new HashMap<>();
-    /** Gang-Anzeige am Drehzahlmesser (im eigenen Layout abschaltbar). */
-    private boolean rpmBadge = true;
+    /** Drehzahlmesser mit Gang-Anzeige (im eigenen Layout je Instrument abschaltbar). */
+    private final List<GaugeView> badgeGauges = new ArrayList<>();
+    /** Warn-/Alarmschwellen der Kacheln im eigenen Layout (ohne Eintrag: keine Farbe). */
+    private final Map<TextView, DashboardLayout.TileWidgetConfig> tileThresholds = new HashMap<>();
 
     // Views (werden bei jeder Konfigurationsänderung neu aufgebaut)
     private final Map<Page, View> pages = new EnumMap<>(Page.class);
     private final Map<Page, Button> tabs = new EnumMap<>(Page.class);
-    private final Map<Integer, GaugeView> gauges = new HashMap<>();
-    private final Map<Integer, TextView> tiles = new HashMap<>();
+    /** Instrumente und Kacheln je PID; ein eigenes Layout kann eine PID mehrfach zeigen. */
+    private final ViewsByPid<GaugeView> gauges = new ViewsByPid<>();
+    private final ViewsByPid<TextView> tiles = new ViewsByPid<>();
     private static final String ATF_TILE = "ATF Getriebe";
     /** Grund, wenn Getriebe live für die Sitzung aus ist (ADR-008); die ATF-Kachel zeigt dann „aus“. */
     private String transmissionNote;
@@ -197,7 +200,8 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     private void buildUi() {
         pages.clear(); tabs.clear(); gauges.clear(); tiles.clear(); valueRows.clear(); trendButtons.clear(); opButtons.clear();
         customTrends.clear();
-        rpmBadge = true;
+        badgeGauges.clear();
+        tileThresholds.clear();
         operating = null;
         idleState = null;
         String host = hostInput != null ? hostInput.getText().toString() : null;
@@ -273,6 +277,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         gauges.put(0x0C, rpm); gauges.put(0x05, coolant); gauges.put(0x0D, speed);
         // ADR-008: Gang am Drehzahlmesser wie im Kombiinstrument („–“ bis zur ersten gültigen Antwort)
         rpm.setBadge(ObdSession.INVALID_TEXT);
+        badgeGauges.add(rpm);
 
         // Kraftstoffkorrektur, Spannung und Getriebeöl als Kacheln (M272: Bank 1 = Zyl. 1–3, Bank 2 = Zyl. 4–6)
         int[] tilePids = {0x06, 0x08, 0x07, 0x09, 0x42, TransmissionLive.KEY_ATF};
@@ -958,8 +963,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     public void onPidValue(int pid, String text) {
         TextView row = valueRows.get(pid);
         if (row != null) row.setText(text);
-        TextView tile = tiles.get(pid);
-        if (tile != null) {
+        for (TextView tile : tiles.get(pid)) {
             // „–“ hieße „kommt gleich“; ist Getriebe live aus, zeigt die Kachel „aus“ (Grund im Vorlesetext,
             // ein langer Titel bräche in der schmalen Kachel um und schöbe den Wert hinaus)
             boolean off = pid == TransmissionLive.KEY_ATF && transmissionNote != null
@@ -969,19 +973,27 @@ public final class DashboardActivity extends Activity implements ObdSession.List
                 tile.setContentDescription(ATF_TILE + ": " + (off ? transmissionNote : text));
             }
         }
-        if (pid == TransmissionLive.KEY_GEAR && rpmBadge) {
-            GaugeView rpm = gauges.get(0x0C);
-            if (rpm != null) rpm.setBadge(text);
+        if (pid == TransmissionLive.KEY_GEAR) {
+            for (GaugeView rpm : badgeGauges) rpm.setBadge(text);
         }
     }
 
     /** ATF-Kachel in Warn-/Alarmfarbe ab den Schwellen der Warnleiste (Farbe nur zusätzlich, die Leiste nennt es). */
     private void colorAtf(Double celsius) {
-        TextView tile = tiles.get(TransmissionLive.KEY_ATF);
-        if (tile == null) return;
         int color = celsius == null ? Palette.LIGHT : celsius >= LiveWarnings.ATF_ALARM ? Palette.ALARM
                 : celsius >= LiveWarnings.ATF_WARN ? Palette.WARN : Palette.LIGHT;
-        tile.setTextColor(color);
+        for (TextView tile : tiles.get(TransmissionLive.KEY_ATF)) tile.setTextColor(color);
+    }
+
+    /** Kacheln des eigenen Layouts mit Schwellen einfärben (wie die Zonen der Instrumente); NaN = ohne Wert. */
+    private void colorTiles(int pid, double value) {
+        for (TextView tile : tiles.get(pid)) {
+            DashboardLayout.TileWidgetConfig cfg = tileThresholds.get(tile);
+            if (cfg == null) continue;
+            GaugeScale.Zone zone = GaugeScale.zone(value, cfg.warnFrom, cfg.alarmFrom);
+            tile.setTextColor(zone == GaugeScale.Zone.ALARM ? Palette.ALARM
+                    : zone == GaugeScale.Zone.WARN ? Palette.WARN : Palette.LIGHT);
+        }
     }
 
     /**
@@ -994,10 +1006,10 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (pid == 0x0C) lastRpm = v == null ? Double.NaN : v;
         if (pid == 0x0D) lastSpeed = v == null ? Double.NaN : v;
         if (pid == 0x0C || pid == 0x0D) updateIdle();
-        GaugeView g = gauges.get(pid);
-        if (g == null) return;
-        if (v != null) g.setValue(v);
-        else g.setInvalid();
+        for (GaugeView g : gauges.get(pid)) {
+            if (v != null) g.setValue(v);
+            else g.setInvalid();
+        }
     }
 
     @Override
@@ -1007,8 +1019,8 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (pid == 0x0C) lastRpm = value;
         if (pid == 0x0D) lastSpeed = value;
         if (pid == 0x0C || pid == 0x0D) updateIdle();
-        GaugeView g = gauges.get(pid);
-        if (g != null) g.setValue(value);
+        for (GaugeView g : gauges.get(pid)) g.setValue(value);
+        colorTiles(pid, value);
         TrendBuffer t = trends.get(pid);
         if (t != null) {
             t.add(value);
@@ -1031,8 +1043,8 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         if (pid == 0x0C) lastRpm = Double.NaN;
         if (pid == 0x0D) lastSpeed = Double.NaN;
         if (pid == 0x0C || pid == 0x0D) updateIdle();
-        GaugeView g = gauges.get(pid);
-        if (g != null) g.setInvalid();
+        for (GaugeView g : gauges.get(pid)) g.setInvalid();
+        colorTiles(pid, Double.NaN);
         TrendBuffer t = trends.get(pid);
         if (t != null) {
             t.addGap();
@@ -1388,9 +1400,9 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         DashboardLayout.GaugeWidgetConfig cfg = w.config instanceof DashboardLayout.GaugeWidgetConfig
                 ? (DashboardLayout.GaugeWidgetConfig) w.config : DashboardLayout.GaugeWidgetConfig.createDefault(pid);
         GaugeView gauge = new GaugeView(this, w.title, known.unit, cfg.decimals, gaugeScale(pid, cfg));
-        if (pid == 0x0C) {
-            rpmBadge = cfg.showBadge;
-            if (rpmBadge) gauge.setBadge(ObdSession.INVALID_TEXT);
+        if (pid == 0x0C && cfg.showBadge) {
+            gauge.setBadge(ObdSession.INVALID_TEXT);
+            badgeGauges.add(gauge);
         }
         gauges.put(pid, gauge);
         return gauge;
@@ -1400,38 +1412,39 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         int pid = DashboardLayout.firstPid(w.pidRef);
         if (DashboardLayout.knownPid(pid) == null) return unknownPid(w);
         DashboardLayout.TileWidgetConfig cfg = w.config instanceof DashboardLayout.TileWidgetConfig
-                ? (DashboardLayout.TileWidgetConfig) w.config : DashboardLayout.TileWidgetConfig.createDefault(pid);
+                ? (DashboardLayout.TileWidgetConfig) w.config : DashboardLayout.TileWidgetConfig.createDefault();
         LinearLayout card = card();
         card.setGravity(Gravity.CENTER);
         card.addView(text(w.title, 12, Palette.MUTED));
         TextView v = text(ObdSession.INVALID_TEXT, cfg.textSizeSp, Palette.LIGHT);
         v.setTypeface(Typeface.DEFAULT_BOLD);
         tiles.put(pid, v);
+        if (!Double.isNaN(cfg.warnFrom) || !Double.isNaN(cfg.alarmFrom)) tileThresholds.put(v, cfg);
         card.addView(v);
         return card;
     }
 
-    /** Verlauf der ersten PID des Widgets (Verläufe gibt es für die PIDs der GRAPH-Seite). */
+    /** Verlauf der PID des Widgets (Verläufe gibt es für die PIDs der GRAPH-Seite). */
     private View buildGraphWidget(DashboardLayout.Widget w) {
         DashboardLayout.GraphOverlayConfig cfg = w.config instanceof DashboardLayout.GraphOverlayConfig
                 ? (DashboardLayout.GraphOverlayConfig) w.config : DashboardLayout.GraphOverlayConfig.createDefault();
-        String[] pids = cfg.pids.length > 0 ? cfg.pids : w.pidRef.split("\\s*,\\s*");
-        int pid = DashboardLayout.firstPid(pids[0]);
+        int pid = DashboardLayout.firstPid(w.pidRef);
         TrendBuffer buffer = trends.get(pid);
         if (buffer == null) {
             LinearLayout card = card();
             card.setGravity(Gravity.CENTER);
             card.addView(text(w.title, 12, Palette.MUTED));
-            card.addView(text("Kein Verlauf für PID " + pids[0] + " (nur Drehzahl, Tempo, Kühlmittel, Last, Trims)",
+            card.addView(text("Kein Verlauf für PID " + w.pidRef + " (nur Drehzahl, Tempo, Kühlmittel, Last, Trims)",
                     13, Palette.WARN));
             return card;
         }
         TrendSpec spec = TrendSpec.of(pid);
         TrendView view = new TrendView(this);
         view.setBackground(cardBackground());
-        view.show(buffer, Double.isNaN(cfg.min) ? spec.min : cfg.min,
-                Double.isNaN(cfg.max) || !(cfg.max > (Double.isNaN(cfg.min) ? spec.min : cfg.min)) ? spec.max : cfg.max,
-                spec.unit);
+        // Ergibt der eigene Bereich kein Max über dem Min (z. B. nur Y-Min über dem Standard-Max), gelten beide
+        // Standardwerte (vorher min > max)
+        double[] range = cfg.range(spec.min, spec.max);
+        view.show(buffer, range[0], range[1], spec.unit);
         customTrends.put(view, pid);
         LinearLayout card = column();
         card.setBackground(cardBackground());

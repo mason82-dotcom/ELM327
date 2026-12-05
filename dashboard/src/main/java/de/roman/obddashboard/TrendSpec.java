@@ -3,12 +3,12 @@ package de.roman.obddashboard;
 import java.util.List;
 
 /** Eine Verlaufskurve der GRAPH-Seite: PID, Beschriftung und Achsbereich (aus DashboardActivity herausgelöst). */
-final class TrendSpec {
+public final class TrendSpec {
     final int pid;
     final String label;
     final String unit;
-    final double min;
-    final double max;
+    public final double min;
+    public final double max;
 
     TrendSpec(int pid, String label, String unit, double min, double max) {
         this.pid = pid;
@@ -31,7 +31,7 @@ final class TrendSpec {
             new TrendSpec(0x09, "LTFT B2", "%", -25, 25));
 
     /** Kurve zu dieser PID, sonst die erste. */
-    static TrendSpec of(int pid) {
+    public static TrendSpec of(int pid) {
         for (TrendSpec t : ALL) if (t.pid == pid) return t;
         return ALL.get(0);
     }

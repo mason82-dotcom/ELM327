@@ -444,7 +444,8 @@ public final class ObdSession {
             adapterVoltage = ElmText.clean(command(session, "ATRV", 1800).raw);
             // Adapterkennung nur hier bei der Erstverbindung (der Reconnect sendet nur LinkPolicy.reconnectInit):
             // ATI von oben plus AT@1, beide über denselben gesperrten Sendeweg wie die übrige Initialisierung.
-            append(AdapterFingerprint.read(atiRaw, new InspectionReader.Transport() {
+            // Die Kennung bricht die Verbindung nie ab: keine Antwort auf AT@1 wird nur protokolliert (ADR-009).
+            append(AdapterFingerprint.readAtConnect(atiRaw, new InspectionReader.Transport() {
                 @Override
                 public String send(String cmd, int timeoutMs) throws IOException {
                     return command(session, cmd, timeoutMs).raw;
@@ -455,7 +456,7 @@ public final class ObdSession {
                     Elm327Client c = client;
                     return c != null && c.resync(1500);
                 }
-            }).logLine());
+            }, this::append).logLine());
 
             detectPids(session);
             String dp = ElmText.clean(command(session, "ATDP", 1800).raw);
@@ -691,8 +692,10 @@ public final class ObdSession {
             latestValues.put(pid.pid, value);
             latestSequences.put(pid.pid, telemetrySequence.incrementAndGet());
             latestAt.put(pid.pid, SystemClock.elapsedRealtime());
+            // Unter demselben Lock wie die Generationsprüfung: ein später Wert der alten Verbindung darf nach
+            // driveCycle.reset() (connectAndStart, nach dem Generationswechsel) nicht mehr ankommen (Review PR #71).
+            driveCycle.onSample(pid.pid, value);   // wertet nur 01 03/05/0C/0D aus, sendet nichts, kein I/O
         }
-        driveCycle.onSample(pid.pid, value);   // wertet nur 01 03/05/0C/0D aus, sendet nichts
         // CSV nicht unter dem Sitzungs-Lock schreiben (Dateisystem-I/O).
         if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return false;
         csv.record(System.currentTimeMillis(), pid, value, latency, ownRequest ? raw : "");

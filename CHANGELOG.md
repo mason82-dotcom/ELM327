@@ -2,6 +2,30 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
+## Version 1.17.1 (Monitor) / 0.25.1 (Dashboard): Korrekturen aus dem Review von 1.17.0
+
+Keine neuen Befehle; `CommandSafety` unverändert.
+
+- **Adapterkennung bricht die Verbindung nie ab:** Klarstellung zu 1.17.0 – dort hieß es „keine neuen Befehle“, die
+  Erstverbindung sendet seitdem aber zusätzlich `AT@1`. Das ist ein reiner Adapterbefehl (erreicht das Fahrzeug nicht)
+  und stand schon in der Freigabeliste; die Entscheidung steht jetzt in
+  [ADR-009](docs/adr-009-adapterkennung-at1.md). Adapter, die `AT@1` ganz ignorieren, ließen in 1.17.0 die
+  Erstverbindung scheitern. Jetzt steht „Adapterkennung: keine Antwort auf AT@1“ im Protokoll, die App wartet noch
+  einmal auf den Adapter und verbindet weiter wie bis 1.16.7.
+- **Fahrzyklus:** Ein später Wert der vorigen Verbindung kann die Warmlauf-Erkennung der neuen nicht mehr verfälschen.
+- **Eigenes LIVE-Layout (Dashboard):**
+  - Ein Import mit ungültigen Dezimalstellen (z. B. −1) ließ das Dashboard bei jedem Start abstürzen; jetzt 0–3.
+  - Unbekannter Widget-Typ: „Import fehlgeschlagen: unbekannter Widget-Typ …“ statt Absturz des Editors.
+  - Zeigen zwei Widgets dieselbe PID, werden beide aktualisiert (vorher nur das zuletzt angelegte).
+  - Ein nicht lesbares gespeichertes Layout wird übersprungen und gesichert; die übrigen bleiben erhalten (vorher
+    gingen beim nächsten Speichern alle folgenden verloren).
+  - Verlauf: Ergibt Y-Min/Y-Max keinen gültigen Bereich, gelten die Standardwerte; der Editor weist so eine Eingabe ab.
+  - Kacheln: Warn- und Alarmfarbe ab einstellbarer Schwelle; Schriftgröße 10–48 sp. Dezimalstellen, Präfix und
+    Suffix entfallen (wirkten nie – die Kachel zeigt den Wert mit Einheit wie die Standardkacheln).
+  - Verlauf zeigt genau eine PID (Standard „Verlauf 0C“); die wirkungslosen Schalter Gitter/Legende und das Overlay
+    mehrerer PIDs entfallen. Ältere Layouts mit „0C,0D,05“ zeigen die erste PID, Importe mit diesen Feldern bleiben
+    gültig.
+
 ## Version 1.17.0 (Monitor) / 0.25.0 (Dashboard): Katalysator je Bank, Adapterkennung, eigenes LIVE-Layout
 
 Neuaufbau der direkt auf `main` gelandeten Entwürfe (ec79b0b, 6bae9f3, 000fbbc), mit denen `main` nicht mehr baute.

@@ -30,10 +30,28 @@ public final class GaugeScale {
     }
 
     public Zone zone(double value) {
+        return zone(value, warnFrom, alarmFrom);
+    }
+
+    /** Zone eines Werts gegen Warn-/Alarmschwelle ({@code NaN} = keine), auch für Kacheln ohne Skala. */
+    public static Zone zone(double value, double warnFrom, double alarmFrom) {
         if (Double.isNaN(value)) return Zone.NORMAL;
         if (!Double.isNaN(alarmFrom) && value >= alarmFrom) return Zone.ALARM;
         if (!Double.isNaN(warnFrom) && value >= warnFrom) return Zone.WARN;
         return Zone.NORMAL;
+    }
+
+    /** Höchstens so viele Dezimalstellen zeigt ein Instrument. */
+    static final int MAX_DECIMALS = 3;
+
+    /**
+     * Zahl für die Anzeige im Instrument; Dezimalstellen auf 0–3 begrenzt (ein Import mit -1 baute vorher das Format
+     * "%.-1f" und brach jeden Start ab). {@code NaN} = „–“.
+     */
+    public static String format(double value, int decimals) {
+        if (Double.isNaN(value)) return "–";
+        int d = Math.max(0, Math.min(MAX_DECIMALS, decimals));
+        return String.format(java.util.Locale.GERMANY, "%." + d + "f", value);
     }
 
     /** Drehzahlskala bis zur Profilgrenze; Warn-/Alarmbereich als Orientierung, keine Herstellerangabe. */
