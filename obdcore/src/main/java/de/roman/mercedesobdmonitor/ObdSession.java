@@ -5,9 +5,6 @@ import android.graphics.Color;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -123,7 +120,8 @@ public final class ObdSession {
 
     private static ObdSession instance;
 
-    private final Handler ui = new Handler(Looper.getMainLooper());
+    /** Uhr und Hauptthread; in der App der Systemtakt und der Handler des Hauptthreads, in Tests ersetzbar. */
+    private final SessionRuntime rt;
     private final ExecutorService io = Executors.newFixedThreadPool(2);
     private final AtomicBoolean monitoring = new AtomicBoolean(false);
     private final AtomicBoolean exclusiveRequest = new AtomicBoolean(false);
@@ -151,7 +149,7 @@ public final class ObdSession {
     private final PollSchedule.AgeLimit ageLimit = new PollSchedule.AgeLimit();
     private final WarmupCheck warmupCheck = new WarmupCheck();
     /** Warmlauf seit Verbindungsaufbau für den Mode-06-Bericht; nur aus den gepollten Live-Werten. */
-    private final DriveCycleDetector driveCycle = new DriveCycleDetector(SystemClock::elapsedRealtime);
+    private final DriveCycleDetector driveCycle = new DriveCycleDetector(this::clockNow);
     /** Steuergerät meldet PID 41 (Monitorstatus dieser Fahrt) als unterstützt. */
     private volatile boolean driveCyclePid;
 
@@ -192,15 +190,20 @@ public final class ObdSession {
     private Listener listener;
     private Observer observer;
 
-    private ObdSession() { }
+    private ObdSession() { this(SessionRuntime.android()); }
+
+    /** Für Tests mit eigener Uhr und eigenem Poster (kein Handler, kein Looper nötig). */
+    ObdSession(SessionRuntime runtime) { this.rt = runtime; }
+
+    private long clockNow() { return rt.now(); }
 
     // ---------------------------------------------------------------- Warnungen (Main-Thread)
 
     private volatile boolean transmissionLive;
     private android.media.ToneGenerator tone;
     private final WarningController warnings = new WarningController(new WarningController.Host() {
-        @Override public void schedule(Runnable tick, long delayMs) { ui.postDelayed(tick, delayMs); }
-        @Override public void cancel(Runnable tick) { ui.removeCallbacks(tick); }
+        @Override public void schedule(Runnable tick, long delayMs) { rt.postDelayed(tick, delayMs); }
+        @Override public void cancel(Runnable tick) { rt.cancel(tick); }
         @Override public void beep() { ObdSession.this.beep(); }
         @Override public void releaseTone() {
             if (tone != null) {
@@ -213,7 +216,7 @@ public final class ObdSession {
         }
         @Override public void log(String line) { append(line); }
         @Override public boolean sessionActive() { return active; }
-        @Override public long now() { return SystemClock.elapsedRealtime(); }
+        @Override public long now() { return clockNow(); }
     });
 
     /**
@@ -238,7 +241,7 @@ public final class ObdSession {
 
     /** Letzter gültiger Live-Wert unter diesem Schlüssel (PID oder {@link TransmissionLive}), null ohne frischen Wert. */
     public synchronized Double latestValue(int key) {
-        return LiveValues.fresh(latestValues, latestAt, key, SystemClock.elapsedRealtime(), this::maxAgeMs);
+        return LiveValues.fresh(latestValues, latestAt, key, clockNow(), this::maxAgeMs);
     }
 
     public LiveWarnings.Warning currentWarning() {
@@ -312,6 +315,11 @@ public final class ObdSession {
         return start(context, host, port, null);
     }
 
+    /** Nur für Tests: Sitzung ohne Android-Context über einen frei gewählten Transport (z. B. {@code ElmFake}). */
+    boolean startForTest(String host, int port, ElmLink.Opener transport) {
+        return start(null, host, port, transport);
+    }
+
     /** @param transport Bluetooth-Öffner oder null für WLAN; gilt erst, wenn der Start angenommen ist (Review). */
     private boolean start(Context context, String host, int port, ElmLink.Opener transport) {
         if (exclusiveRequest.get()) {
@@ -322,8 +330,10 @@ public final class ObdSession {
         // Ein noch laufender Aufbau der alten Sitzung (Bluetooth bis 8 s) endet sofort (Review).
         replaceTransport(transport);
         // Application-Context: ConnectivityManager hielt auf älteren Android-Versionen die Activity fest.
-        connectivity = context.getApplicationContext().getSystemService(ConnectivityManager.class);
-        csv.setDirectory(CsvLogger.logDirectory(context.getApplicationContext()));
+        if (context != null) {   // null nur in Tests (startForTest), dort gibt es weder Netzwerkdienst noch Logordner
+            connectivity = context.getApplicationContext().getSystemService(ConnectivityManager.class);
+            csv.setDirectory(CsvLogger.logDirectory(context.getApplicationContext()));
+        }
         // Sitzungswechsel und Live-Invalidierung teilen denselben kurzen Lock:
         // ein alter Poll-Thread darf keine Werte der neuen Sitzung leeren.
         final int session;
@@ -529,7 +539,7 @@ public final class ObdSession {
             latestSequences.remove(pid);
             latestAt.remove(pid);
         }
-        ui.post(() -> {
+        rt.post(() -> {
             if (SessionEpoch.matchesGeneration(session, sessionGeneration.get())) markInvalid(pid);
         });
     }
@@ -547,7 +557,7 @@ public final class ObdSession {
             if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return;
             clearLiveCache();
         }
-        ui.post(() -> {
+        rt.post(() -> {
             if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return;
             for (Integer pid : LiveValues.markAllInvalid(state.pidTexts)) notifyInvalid(pid);
         });
@@ -568,7 +578,7 @@ public final class ObdSession {
     }
 
     private long maxAgeMs(int key) {
-        return ageLimit.of(key, fuelTrimTest.isRunning(), SystemClock.elapsedRealtime());
+        return ageLimit.of(key, fuelTrimTest.isRunning(), clockNow());
     }
 
     private void monitorLoop(int session, String host, int port, ElmLink.Opener transport) {
@@ -578,7 +588,7 @@ public final class ObdSession {
         publishTransmissionNote(session, null);
         while (monitoring.get() && !userDisconnect && session == sessionGeneration.get()) {
             // Age limit on every path (slow PIDs, paused polling during diagnoses, any future branch).
-            for (Integer old : LiveValues.expired(latestAt, SystemClock.elapsedRealtime(), this::maxAgeMs)) {
+            for (Integer old : LiveValues.expired(latestAt, clockNow(), this::maxAgeMs)) {
                 invalidatePid(session, old);
             }
             if (exclusiveRequest.get()) {
@@ -691,7 +701,7 @@ public final class ObdSession {
             if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return false;
             latestValues.put(pid.pid, value);
             latestSequences.put(pid.pid, telemetrySequence.incrementAndGet());
-            latestAt.put(pid.pid, SystemClock.elapsedRealtime());
+            latestAt.put(pid.pid, clockNow());
             // Unter demselben Lock wie die Generationsprüfung: ein später Wert der alten Verbindung darf nach
             // driveCycle.reset() (connectAndStart, nach dem Generationswechsel) nicht mehr ankommen (Review PR #71).
             driveCycle.onSample(pid.pid, value);   // wertet nur 01 03/05/0C/0D aus, sendet nichts, kein I/O
@@ -699,7 +709,7 @@ public final class ObdSession {
         // CSV nicht unter dem Sitzungs-Lock schreiben (Dateisystem-I/O).
         if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return false;
         csv.record(System.currentTimeMillis(), pid, value, latency, ownRequest ? raw : "");
-        ui.post(() -> {
+        rt.post(() -> {
             if (session != sessionGeneration.get()) return;
             state.pidTexts.put(pid.pid, text);
             if (ownRequest) {
@@ -731,7 +741,7 @@ public final class ObdSession {
             if (gearbox.noteNoCanOnce()) publishTransmissionNote(session, "aus – nur über CAN 11 bit");
             return false;
         }
-        if (!gearbox.due(SystemClock.elapsedRealtime())) return false;
+        if (!gearbox.due(clockNow())) return false;
         Elm327Client current = client;
         if (current == null || !current.isConnected()) return false;
         pollTransmission(session, current, gearbox);
@@ -744,7 +754,7 @@ public final class ObdSession {
      * Antwort → ebenfalls aus.
      */
     private void pollTransmission(int session, Elm327Client c, TransmissionLive.Schedule schedule) {
-        schedule.started(SystemClock.elapsedRealtime());
+        schedule.started(clockNow());
         TransmissionLive.Sample s;
         try {
             s = TransmissionLive.poll(c, () -> closeClientIfCurrent(c));
@@ -800,7 +810,7 @@ public final class ObdSession {
 
     /** Hinweis zu Getriebe-live für die Anzeige (null = läuft bzw. nicht eingeschaltet). */
     private void publishTransmissionNote(int session, String note) {
-        ui.post(() -> {
+        rt.post(() -> {
             if (session != sessionGeneration.get()) return;
             state.transmissionNote = note;
             if (listener != null) listener.onPassive(state);
@@ -815,7 +825,7 @@ public final class ObdSession {
             Readiness cycle = Readiness.parseDriveCycle(r.raw);
             if (cycle == null || cycle.monitors.isEmpty()) return;
             final String text = "Fahrzyklus (01 41): " + cycle.summary();
-            ui.post(() -> {
+            rt.post(() -> {
                 if (session != sessionGeneration.get() || userDisconnect) return;
                 state.driveCycleText = text;
                 if (listener != null) listener.onPassive(state);
@@ -865,12 +875,12 @@ public final class ObdSession {
         @Override public void saveCatalyst(String text) { writeStore(catalystFile, text, "Katalysator-Verlauf"); }
         @Override public String driveCycleSummary() { return driveCycle.summary(); }
         @Override public double liveCoolant() {
-            Double v = LiveValues.fresh(latestValues, latestAt, 0x05, SystemClock.elapsedRealtime(), ObdSession.this::maxAgeMs);
+            Double v = LiveValues.fresh(latestValues, latestAt, 0x05, clockNow(), ObdSession.this::maxAgeMs);
             return v == null ? Double.NaN : v;
         }
         @Override public double recentAmbient() { return ObdSession.this.recentAmbient(); }
         @Override public boolean livePid(int pid) { return activePids.isEmpty() || containsPid(pid); }
-        @Override public long now() { return SystemClock.elapsedRealtime(); }
+        @Override public long now() { return clockNow(); }
     });
 
     private void reconnectAfterFailure(int session, String host, int port, ElmLink.Opener transport) {
@@ -1000,7 +1010,7 @@ public final class ObdSession {
     private double recentAmbient() {
         Double v = latestValues.get(0x46);
         Long at = latestAt.get(0x46);
-        if (v == null || at == null || SystemClock.elapsedRealtime() - at > STARTER_AMBIENT_MAX_AGE_MS) return Double.NaN;
+        if (v == null || at == null || clockNow() - at > STARTER_AMBIENT_MAX_AGE_MS) return Double.NaN;
         return v;
     }
 
@@ -1282,13 +1292,13 @@ public final class ObdSession {
         final String voltageText = op.voltageText(latestValues.get(0x42));
 
         FuelTrimTest.Update testUpdate = fuelTrimTest.tick(
-                latestValues, latestSequences, SystemClock.elapsedRealtime());
+                latestValues, latestSequences, clockNow());
         FuelTrimTest.Stage stage = fuelTrimTest.getStage();
         final boolean showTest = fuelTrimTest.isRunning()
                 || stage == FuelTrimTest.Stage.DONE || stage == FuelTrimTest.Stage.FAILED;
-        final String warmupText = warmupCheck.tick(latestValues, SystemClock.elapsedRealtime());
+        final String warmupText = warmupCheck.tick(latestValues, clockNow());
 
-        ui.post(() -> {
+        rt.post(() -> {
             if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return;
             state.operatingText = stateText;
             state.operatingColor = stateColor;
@@ -1334,7 +1344,7 @@ public final class ObdSession {
             showDialog("Warmlauf-Check", "Das Steuergerät meldet keine Kühlmitteltemperatur (PID 05).");
             return;
         }
-        warmupCheck.start(SystemClock.elapsedRealtime());
+        warmupCheck.start(clockNow());
         state.warmupButton = "Warmlauf-Check beenden";
         state.warmupStatus = "Warmlauf: Start …";
         if (listener != null) listener.onPassive(state);
@@ -1346,7 +1356,7 @@ public final class ObdSession {
     }
 
     private void finishWarmupCheck() {
-        String report = warmupCheck.finish(SystemClock.elapsedRealtime());
+        String report = warmupCheck.finish(clockNow());
         state.warmupButton = WARMUP_BUTTON;
         state.warmupStatus = "Warmlauf-Check: ausgewertet";
         if (listener != null) listener.onPassive(state);
@@ -1574,7 +1584,7 @@ public final class ObdSession {
     }
 
     private void updateStats() {
-        ui.post(() -> {
+        rt.post(() -> {
             state.stats = statsText();
             if (listener != null) listener.onStats(state.stats);
             notifyObserver();
@@ -1587,7 +1597,7 @@ public final class ObdSession {
 
     /** Status aus einem I/O-Thread gehört zur ursprünglichen Verbindungskennung. */
     private void showStatusForConnection(int session, String s) {
-        ui.post(() -> {
+        rt.post(() -> {
             if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return;
             state.status = s;
             if (listener != null) listener.onStatus(s);
@@ -1597,7 +1607,7 @@ public final class ObdSession {
 
     private void append(String s) {
         final String line = s == null ? "null" : s.replace('\r', ' ').trim();
-        ui.post(() -> {
+        rt.post(() -> {
             state.console.append(line).append('\n');
             if (state.console.length() > CONSOLE_MAX) {
                 state.console.delete(0, state.console.length() - CONSOLE_KEEP);
@@ -1607,7 +1617,7 @@ public final class ObdSession {
     }
 
     private void setFuel(String button, String status) {
-        ui.post(() -> {
+        rt.post(() -> {
             state.fuelButton = button;
             state.fuelStatus = status;
             if (listener != null) listener.onFuelTest(button, status);
@@ -1616,7 +1626,7 @@ public final class ObdSession {
 
     /** Sitzungswechsel dürfen weder alte Spinner erneut setzen noch neue Spinner entfernen. */
     private void setBusyForDiagnosis(int generation, long token, Op op, boolean busy) {
-        ui.post(() -> {
+        rt.post(() -> {
             if (!diagnosisIsCurrent(generation, token)) return;
             if (busy) {
                 // Kommt eine neue Diagnose schneller als die alte Abschluss-Meldung bei der UI an,
@@ -1656,7 +1666,7 @@ public final class ObdSession {
     }
 
     private void showStatusForDiagnosis(int generation, long token, String text) {
-        ui.post(() -> {
+        rt.post(() -> {
             if (!diagnosisIsCurrent(generation, token)) return;
             state.status = text;
             if (listener != null) listener.onStatus(text);
@@ -1666,7 +1676,7 @@ public final class ObdSession {
 
     private void setActive(boolean value) {
         active = value;
-        ui.post(this::notifyObserver);
+        rt.post(this::notifyObserver);
     }
 
     /** Dialoge, die ohne sichtbare UI eintreffen, werden beim nächsten Anbinden gezeigt. */
@@ -1675,7 +1685,7 @@ public final class ObdSession {
     }
 
     private void showDialogForConnection(int session, String title, String message) {
-        ui.post(() -> {
+        rt.post(() -> {
             if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get()) || userDisconnect) return;
             deliverNow(null, title, message);
         });
@@ -1686,7 +1696,7 @@ public final class ObdSession {
      * Der Guard läuft beim tatsächlichen Zustellen, nicht nur beim Beenden der I/O-Arbeit.
      */
     private void showResultForDiagnosis(int generation, Op op, String title, String message) {
-        ui.post(() -> {
+        rt.post(() -> {
             if (!diagnosisIsCurrent(generation)) return;
             recordForPlan(op, message);
             deliverNow(op, title, message);
@@ -1705,7 +1715,7 @@ public final class ObdSession {
     private void recordForPlan(Op op, String message) {
         if (op == null) return;
         // nur frische Werte: eine Drehzahl von kurz vor dem Abstellen darf nicht „Motor läuft“ melden
-        long now = SystemClock.elapsedRealtime();
+        long now = clockNow();
         Double coolant = LiveValues.fresh(latestValues, latestAt, 0x05, now, this::maxAgeMs);
         Double rpm = LiveValues.fresh(latestValues, latestAt, 0x0C, now, this::maxAgeMs);
         testPlan.record(new TestPlan.Record(op, System.currentTimeMillis(), coolant == null ? Double.NaN : coolant,
@@ -1734,7 +1744,7 @@ public final class ObdSession {
     }
 
     private void deliver(Op op, String title, String message) {
-        ui.post(() -> deliverNow(op, title, message));
+        rt.post(() -> deliverNow(op, title, message));
     }
 
     /** Nur im UI-Thread: an die sichtbare Activity oder für das nächste Anbinden aufheben. */
@@ -1748,7 +1758,7 @@ public final class ObdSession {
     }
 
     private void toast(String message) {
-        ui.post(() -> {
+        rt.post(() -> {
             if (listener != null) listener.onToast(message);
         });
     }
