@@ -193,4 +193,33 @@ public class ObdSessionConnectTest {
         assertTrue(ui.speedSamples.contains(50.0));
         assertFalse(ui.speedSamples.contains(5.0));
     }
+
+    /** Ordner kommen über {@link SessionHost}: das CSV-Log landet im Logordner der Umgebung, im Format der Doku. */
+    @Test
+    public void csvLogIsWrittenToTheLogDirectoryOfTheHost() throws Exception {
+        final java.io.File dir = java.nio.file.Files.createTempDirectory("obd-log").toFile();
+        SessionHost env = new SessionHost() {
+            @Override public android.net.ConnectivityManager connectivity() { return null; }
+            @Override public java.io.File logDirectory() { return dir; }
+            @Override public java.io.File filesDir() { return dir; }
+        };
+        try {
+            fake.answers = withSpeed("7E803410D32");
+            assertTrue(session.startForTest(env, "127.0.0.1", fake.port(),
+                    ElmLink.Tcp.opener("127.0.0.1", fake.port(), null)));
+            await("Messwert", () -> ui.speedSamples.contains(50.0));
+            session.disconnect();   // schreibt den Puffer auf die Platte
+
+            java.io.File[] logs = dir.listFiles((d, n) -> n.startsWith("Mercedes_OBD2_Monitor_") && n.endsWith(".csv"));
+            assertTrue("eine CSV-Datei erwartet", logs != null && logs.length == 1);
+            List<String> lines = java.nio.file.Files.readAllLines(logs[0].toPath(), java.nio.charset.StandardCharsets.UTF_8);
+            assertEquals("timestamp;pid;name;value;unit;latency_ms;raw", lines.get(0));
+            assertTrue("Zeile für PID 0D mit Rohantwort: " + lines,
+                    lines.stream().skip(1).anyMatch(l -> l.contains(";0D;") && l.contains("50.000000") && l.endsWith("\"7E803410D32\"")));
+        } finally {
+            java.io.File[] all = dir.listFiles();
+            if (all != null) for (java.io.File f : all) f.delete();
+            dir.delete();
+        }
+    }
 }
