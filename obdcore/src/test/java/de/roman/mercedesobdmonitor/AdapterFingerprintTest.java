@@ -186,7 +186,56 @@ public class AdapterFingerprintTest {
                 AdapterFingerprint.read("ELM327 v2.1", transport(c));
                 fail("ohne Prompt muss die Initialisierung scheitern");
             } catch (java.net.SocketTimeoutException expected) {
-                // wie jede andere Init-Abfrage: Verbindungsfehler, Sitzung baut neu auf
+                // read() selbst wirft; die Sitzung nutzt readAtConnect(), das daraus „keine Antwort“ macht
+            } finally {
+                c.close();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Erstverbindung: AT@1 darf nie abbrechen
+
+    /** Init-Ablauf wie ObdSession.connectAndStart (Auszug) bis zur ersten Pflichtabfrage nach der Kennung. */
+    private static String connectLikeSession(Elm327Client c, InspectionReader.Transport t, List<String> log)
+            throws IOException {
+        c.sendCommand("ATE0", 1500);
+        String atiRaw = c.sendCommand("ATI", 1800).raw;
+        log.add(AdapterFingerprint.readAtConnect(atiRaw, t, log::add).logLine());
+        return c.sendCommand("0100", 2500).raw;
+    }
+
+    @Test
+    public void silentAt1DoesNotAbortConnect() throws Exception {
+        try (ElmFake elm = new ElmFake()) {
+            // Nachbau ignoriert AT@1 ganz (kein Prompt), alles andere normal
+            elm.answers = c -> "AT@1".equals(c) ? null
+                    : "ATI".equals(c) ? "ELM327 v1.5" : "0100".equals(c) ? "41 00 BE 3F A8 13" : "OK";
+            Elm327Client c = elm.connect();
+            try {
+                List<String> log = new java.util.ArrayList<>();
+                String p0 = connectLikeSession(c, transport(c), log);
+                assertEquals("41 00 BE 3F A8 13", p0.trim());
+                assertTrue(log.toString(), log.get(0).startsWith(AdapterFingerprint.NO_AT1_ANSWER));
+                assertTrue(log.toString(), log.get(log.size() - 1).contains("v1.5"));
+            } finally {
+                c.close();
+            }
+        }
+    }
+
+    @Test
+    public void veryLateAt1PromptIsCaughtBeforeNextInitCommand() throws Exception {
+        try (ElmFake elm = new ElmFake()) {
+            // Prompt kommt nach Wartezeit + erstem Resync (500 ms), aber im zweiten Resync-Fenster
+            elm.answers = c -> "AT@1".equals(c) ? "@delay=" + (AdapterFingerprint.TIMEOUT_MS + 800) + ";?"
+                    : "0100".equals(c) ? "41 00 BE 3F A8 13" : "OK";
+            Elm327Client c = elm.connect();
+            try {
+                List<String> log = new java.util.ArrayList<>();
+                String p0 = connectLikeSession(c, transport(c), log);
+                // ohne erneuten Resync wäre der verspätete „?“ die Antwort auf 0100
+                assertEquals("41 00 BE 3F A8 13", p0.trim());
+                assertTrue(log.toString(), log.get(0).startsWith(AdapterFingerprint.NO_AT1_ANSWER));
             } finally {
                 c.close();
             }

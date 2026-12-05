@@ -2,6 +2,7 @@ package de.roman.mercedesobdmonitor;
 
 import java.io.IOException;
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -93,6 +94,30 @@ public final class AdapterFingerprint {
     public static Result read(String atiRaw, InspectionReader.Transport transport) throws IOException {
         String at1 = new TolerantQuery(transport).query("AT@1", TIMEOUT_MS);
         return identify(atiRaw, at1);
+    }
+
+    /** Protokollzeile, wenn AT@1 unbeantwortet blieb und die Initialisierung trotzdem weiterläuft. */
+    static final String NO_AT1_ANSWER = "Adapterkennung: keine Antwort auf AT@1";
+
+    /**
+     * Adapterkennung bei der Erstverbindung, die die Verbindung nie abbricht (Review PR #71): Bis 1.16.7 wurde AT@1
+     * gar nicht gesendet; Nachbauten, die AT@1 ohne Prompt ignorieren, dürfen deshalb nicht am Verbinden scheitern.
+     * Wirft {@link #read} eine IOException (Timeout ohne Resync), wird das protokolliert, noch einmal auf den
+     * verspäteten Prompt gewartet und mit „AT@1 unbeantwortet“ eingeordnet. Ist der Adapter danach immer noch nicht
+     * synchron, entscheidet der nächste Pflicht-Befehl der Initialisierung wie bisher über den Abbruch.
+     *
+     * @param log Ziel für die Protokollzeilen dieses Schritts (nicht für {@link Result#logLine()})
+     */
+    public static Result readAtConnect(String atiRaw, InspectionReader.Transport transport, Consumer<String> log) {
+        try {
+            return read(atiRaw, transport);
+        } catch (IOException e) {
+            log.accept(NO_AT1_ANSWER + " (" + e.getMessage() + ") – Initialisierung läuft weiter");
+            if (!transport.resync()) {
+                log.accept("Adapterkennung: kein Prompt nach AT@1 – der nächste Init-Befehl prüft die Verbindung");
+            }
+            return identify(atiRaw, null);
+        }
     }
 
     /** Reine Einordnung der beiden Rohantworten. */
