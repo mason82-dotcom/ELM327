@@ -994,11 +994,11 @@ public final class DashboardActivity extends Activity implements ObdSession.List
         for (TextView tile : tiles.get(pid)) {
             // „–“ hieße „kommt gleich“; ist Getriebe live aus, zeigt die Kachel „aus“ (Grund im Vorlesetext,
             // ein langer Titel bräche in der schmalen Kachel um und schöbe den Wert hinaus)
-            boolean off = pid == TransmissionLive.KEY_ATF && transmissionNote != null
-                    && ObdSession.INVALID_TEXT.equals(text);
-            tile.setText(off ? "aus" : text);
             if (pid == TransmissionLive.KEY_ATF) {
-                tile.setContentDescription(ATF_TILE + ": " + (off ? transmissionNote : text));
+                tile.setText(TileRules.atfTileText(text, transmissionNote));
+                tile.setContentDescription(TileRules.atfTileDescription(ATF_TILE, text, transmissionNote));
+            } else {
+                tile.setText(text);
             }
             CustomTile custom = customTiles.get(tile);
             if (custom != null) describeTile(custom, text);
@@ -1010,8 +1010,7 @@ public final class DashboardActivity extends Activity implements ObdSession.List
 
     /** ATF-Kachel in Warn-/Alarmfarbe ab den Schwellen der Warnleiste (Farbe nur zusätzlich, die Leiste nennt es). */
     private void colorAtf(Double celsius) {
-        int color = celsius == null ? Palette.LIGHT : celsius >= LiveWarnings.ATF_ALARM ? Palette.ALARM
-                : celsius >= LiveWarnings.ATF_WARN ? Palette.WARN : Palette.LIGHT;
+        int color = TileRules.atfColor(celsius);
         for (TextView tile : tiles.get(TransmissionLive.KEY_ATF)) tile.setTextColor(color);
     }
 
@@ -1022,10 +1021,9 @@ public final class DashboardActivity extends Activity implements ObdSession.List
     private void colorTiles(int pid, double value) {
         for (TextView tile : tiles.get(pid)) {
             CustomTile custom = customTiles.get(tile);
-            if (custom == null || (Double.isNaN(custom.cfg.warnFrom) && Double.isNaN(custom.cfg.alarmFrom))) continue;
+            if (custom == null || !TileRules.hasThresholds(custom.cfg.warnFrom, custom.cfg.alarmFrom)) continue;
             GaugeScale.Zone zone = GaugeScale.zone(value, custom.cfg.warnFrom, custom.cfg.alarmFrom);
-            int color = zone == GaugeScale.Zone.ALARM ? Palette.ALARM
-                    : zone == GaugeScale.Zone.WARN ? Palette.WARN : Palette.LIGHT;
+            int color = TileRules.stateColor(zone);
             tile.setTextColor(color);
             if (zone == custom.zone) continue;
             custom.zone = zone;
