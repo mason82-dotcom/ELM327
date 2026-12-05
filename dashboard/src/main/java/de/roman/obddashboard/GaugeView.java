@@ -80,8 +80,7 @@ final class GaugeView extends View {
     }
 
     private String valueText() {
-        if (Double.isNaN(value)) return "–";
-        return String.format(java.util.Locale.GERMANY, "%." + decimals + "f", value);
+        return GaugeScale.format(value, decimals);
     }
 
     private String stateText() {

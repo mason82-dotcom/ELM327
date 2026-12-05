@@ -18,6 +18,8 @@ public final class DashboardManager {
     private static final String PREFS = "dashboard_custom";
     private static final String KEY_LAYOUTS = "layouts_json";
     private static final String KEY_ACTIVE_ID = "active_layout_id";
+    /** Rohtexte gespeicherter Layouts, die sich nicht lesen ließen (JSON-Liste von Strings); wird nie überschrieben. */
+    private static final String KEY_BROKEN = "layouts_broken_json";
     /** Ob die LIVE-Seite das aktive Layout zeigt; ausgeliefert aus, damit die gewohnte Ansicht bleibt. */
     private static final String KEY_LIVE_ENABLED = "live_enabled";
 
@@ -31,19 +33,47 @@ public final class DashboardManager {
         ensureDefaults();
     }
 
-    /** Lädt alle Layouts aus SharedPreferences. */
+    /**
+     * Lädt alle Layouts aus SharedPreferences, jeden Eintrag einzeln. Kaputte Einträge (z. B. unbekannter Widget-Typ
+     * aus einer neueren Version) werden übersprungen, protokolliert und als Rohtext unter {@link #KEY_BROKEN}
+     * gesichert, bevor irgendetwas gespeichert wird – so überschreibt {@link #save()} nie Daten, die nur nicht gelesen
+     * werden konnten (Review PR #71).
+     */
     private void load() {
         String json = prefs.getString(KEY_LAYOUTS, null);
         activeLayoutId = prefs.getString(KEY_ACTIVE_ID, null);
         if (json == null) return;
+        List<String> raw = new ArrayList<>();
         try {
             org.json.JSONArray arr = new org.json.JSONArray(json);
-            for (int i = 0; i < arr.length(); i++) {
-                layouts.add(DashboardLayout.fromJson(arr.getJSONObject(i)));
-            }
+            for (int i = 0; i < arr.length(); i++) raw.add(String.valueOf(arr.opt(i)));
         } catch (JSONException e) {
-            Log.e(TAG, "Failed to parse layouts", e);
+            // Ganze Liste unlesbar: komplett sichern, danach legt ensureDefaults() das Standard-Layout an
+            Log.e(TAG, "Layout-Liste unlesbar, Rohdaten gesichert", e);
+            backupBroken(java.util.Collections.singletonList(json));
+            return;
         }
+        LayoutEntries.Result<DashboardLayout> r = LayoutEntries.parseEach(raw,
+                entry -> DashboardLayout.fromJson(new org.json.JSONObject(entry)), msg -> Log.w(TAG, msg));
+        layouts.addAll(r.parsed);
+        if (!r.broken.isEmpty()) backupBroken(r.broken);
+    }
+
+    /** Kaputte Rohdaten unter eigenem Schlüssel sichern (ergänzt, entfernt nie etwas); save() berührt den Schlüssel nie. */
+    private void backupBroken(List<String> broken) {
+        List<String> existing = new ArrayList<>();
+        String old = prefs.getString(KEY_BROKEN, null);
+        if (old != null) {
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray(old);
+                for (int i = 0; i < arr.length(); i++) existing.add(arr.optString(i));
+            } catch (JSONException e) {
+                existing.add(old);
+            }
+        }
+        org.json.JSONArray out = new org.json.JSONArray();
+        for (String b : LayoutEntries.mergeBackup(existing, broken)) out.put(b);
+        prefs.edit().putString(KEY_BROKEN, out.toString()).apply();
     }
 
     /** Speichert alle Layouts in SharedPreferences. */
@@ -178,8 +208,18 @@ public final class DashboardManager {
         try { return l.toJson().toString(2); } catch (JSONException e) { return null; }
     }
 
-    /** Importiert ein Layout aus JSON-String. */
-    public DashboardLayout importLayout(String json) {
+    /** Fehler beim Import mit Text für den Benutzer. */
+    public static final class ImportException extends Exception {
+        public ImportException(String userMessage, Throwable cause) {
+            super(userMessage, cause);
+        }
+    }
+
+    /**
+     * Importiert ein Layout aus JSON-String. Unbekannte Felder werden ignoriert; ein unbekannter Widget-Typ oder
+     * ungültiges JSON ergibt eine {@link ImportException} mit Text für den Benutzer (vorher Absturz des Editors).
+     */
+    public DashboardLayout importLayout(String json) throws ImportException {
         try {
             org.json.JSONObject o = new org.json.JSONObject(json);
             // Neue ID vergeben, falls Kollisionsrisiko
@@ -190,9 +230,9 @@ public final class DashboardManager {
             layouts.add(layout);
             save();
             return layout;
-        } catch (JSONException e) {
+        } catch (JSONException | RuntimeException e) {
             Log.e(TAG, "Import failed", e);
-            return null;
+            throw new ImportException(DashboardLayout.importErrorText(e.getMessage()), e);
         }
     }
 }

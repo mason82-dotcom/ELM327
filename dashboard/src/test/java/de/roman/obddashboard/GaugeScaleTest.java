@@ -34,4 +34,22 @@ public class GaugeScaleTest {
     public void invalidRange() {
         new GaugeScale(10, 10, Double.NaN, Double.NaN);
     }
+
+    @Test
+    public void formatClampsDecimals() {
+        // vorher: "%.-1f" → UnknownFormatConversionException bei jedem Start (Review PR #71)
+        assertEquals("1235", GaugeScale.format(1234.56, -1));
+        assertEquals("1234,560", GaugeScale.format(1234.56, 7));
+        assertEquals("1234,6", GaugeScale.format(1234.56, 1));
+        assertEquals("–", GaugeScale.format(Double.NaN, 2));
+    }
+
+    @Test
+    public void staticZoneForTilesWithoutScale() {
+        assertEquals(GaugeScale.Zone.NORMAL, GaugeScale.zone(10, Double.NaN, Double.NaN));
+        assertEquals(GaugeScale.Zone.WARN, GaugeScale.zone(14.2, 14.0, 14.8));
+        assertEquals(GaugeScale.Zone.ALARM, GaugeScale.zone(15, 14.0, 14.8));
+        assertEquals(GaugeScale.Zone.ALARM, GaugeScale.zone(15, Double.NaN, 14.8));
+        assertEquals(GaugeScale.Zone.NORMAL, GaugeScale.zone(Double.NaN, 1, 2));
+    }
 }

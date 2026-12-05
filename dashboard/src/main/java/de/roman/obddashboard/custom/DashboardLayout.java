@@ -31,6 +31,22 @@ public final class DashboardLayout {
         this.version = version;
     }
 
+    /** Anfang der Fehlermeldung für einen unbekannten Widget-Typ (Import, Laden). */
+    static final String UNKNOWN_TYPE = "unbekannter Widget-Typ";
+
+    /** Text für den Benutzer, wenn der Import scheitert. */
+    public static String importErrorText(String reason) {
+        if (reason != null && reason.startsWith(UNKNOWN_TYPE)) return "Import fehlgeschlagen: " + reason;
+        return "Import fehlgeschlagen (ungültiges Layout" + (reason == null || reason.isEmpty() ? "" : ": " + reason)
+                + ")";
+    }
+
+    /** Nur der erste Eintrag einer PID-Referenz („0C,0D,05“ → „0C“). */
+    public static String singlePidRef(String pidRef) {
+        if (pidRef == null) return "";
+        return pidRef.split(",")[0].trim();
+    }
+
     static int clamp(int v, int min, int max) {
         return Math.max(min, Math.min(max, v));
     }
@@ -69,8 +85,8 @@ public final class DashboardLayout {
                 GaugeWidgetConfig.createDefault(0x0D)));
         w.add(new Widget(Widget.Type.GAUGE, "Kühlmittel", "05", 2, 0, 1, 1,
                 GaugeWidgetConfig.createDefault(0x05)));
-        // Ein Verlauf unten
-        w.add(new Widget(Widget.Type.GRAPH_OVERLAY, "Verlauf", "0C,0D,05", 0, 1, 3, 1,
+        // Ein Verlauf (Drehzahl) unten
+        w.add(new Widget(Widget.Type.GRAPH_OVERLAY, "Verlauf", "0C", 0, 1, 3, 1,
                 GraphOverlayConfig.createDefault()));
         return new DashboardLayout(id, name, w, 1);
     }
@@ -109,7 +125,7 @@ public final class DashboardLayout {
 
         public final Type type;
         public final String title;           // Anzeigename
-        public final String pidRef;          // PID(s) als Komma-getrennte Hex-Strings (z. B. "0C" oder "06,07,08,09")
+        public final String pidRef;          // PID als Hex-String (z. B. "0C"); angezeigt wird nur die erste
         public final int gridX, gridY;       // Grid-Position (0-basiert)
         public final int gridW, gridH;       // Grid-Größe (Spalten/Zeilen)
         public final WidgetConfig config;    // Typspezifische Konfiguration
@@ -139,10 +155,25 @@ public final class DashboardLayout {
             return o;
         }
 
+        /** Typ zum gespeicherten Namen oder null, wenn unbekannt (vorher IllegalArgumentException → Absturz). */
+        public static Type typeOf(String name) {
+            if (name == null) return null;
+            for (Type t : Type.values()) if (t.name().equals(name)) return t;
+            return null;
+        }
+
+        static String unknownTypeMessage(String name) {
+            return UNKNOWN_TYPE + " „" + name + "“";
+        }
+
         public static Widget fromJson(JSONObject o) throws JSONException {
-            Type type = Type.valueOf(o.getString("type"));
+            String typeName = o.getString("type");
+            Type type = typeOf(typeName);
+            if (type == null) throw new JSONException(unknownTypeMessage(typeName));
             String title = o.getString("title");
             String pidRef = o.getString("pidRef");
+            // Ein Verlauf zeigt genau eine PID; ältere Layouts hatten hier „0C,0D,05“
+            if (type == Type.GRAPH_OVERLAY) pidRef = singlePidRef(pidRef);
             // Rasterwerte begrenzen: ein Import mit negativen oder riesigen Werten darf die LIVE-Seite nicht sprengen
             int gridX = clamp(o.getInt("gridX"), 0, GRID_MAX - 1);
             int gridY = clamp(o.getInt("gridY"), 0, GRID_MAX - 1);
@@ -170,26 +201,25 @@ public final class DashboardLayout {
 
     // ---------- GAUGE Config ----------
     public static final class GaugeWidgetConfig implements WidgetConfig {
+        /** Dezimalstellen wie im Editor; ein Import mit -1 baute "%.-1f" und brach jeden Start ab (Review PR #71). */
+        static final int MAX_DECIMALS = 3;
+
         public final int decimals;
         public final double warnFrom;    // NaN = nicht gesetzt
         public final double alarmFrom;   // NaN = nicht gesetzt
         public final boolean showBadge;  // Gang-Anzeige oben im Bogen (nur bei RPM)
 
         public GaugeWidgetConfig(int decimals, double warnFrom, double alarmFrom, boolean showBadge) {
-            this.decimals = decimals;
+            this.decimals = clamp(decimals, 0, MAX_DECIMALS);
             this.warnFrom = warnFrom;
             this.alarmFrom = alarmFrom;
             this.showBadge = showBadge;
         }
 
         public static GaugeWidgetConfig createDefault(int pid) {
-            double warn = Double.NaN, alarm = Double.NaN;
-            int dec = 0;
-            boolean badge = false;
             // Keine eigenen Schwellen: die Standardskala (Drehzahl aus dem Fahrzeugprofil, Kühlmittel wie die
             // Warnleiste) gilt, bis der Benutzer eigene einträgt.
-            if (pid == 0x0C) badge = true;
-            return new GaugeWidgetConfig(dec, warn, alarm, badge);
+            return new GaugeWidgetConfig(0, Double.NaN, Double.NaN, pid == 0x0C);
         }
 
         public JSONObject toJson() throws JSONException {
@@ -202,7 +232,8 @@ public final class DashboardLayout {
         }
 
         public static GaugeWidgetConfig fromJson(JSONObject o) throws JSONException {
-            int decimals = o.getInt("decimals");
+            // Klemmen im Konstruktor (0–3)
+            int decimals = o.optInt("decimals", 0);
             double warnFrom = o.optDouble("warnFrom", Double.NaN);
             double alarmFrom = o.optDouble("alarmFrom", Double.NaN);
             boolean showBadge = o.optBoolean("showBadge", false);
@@ -212,44 +243,32 @@ public final class DashboardLayout {
     }
 
     // ---------- TILE Config ----------
+    /**
+     * Kachel: zeigt den Text der Sitzung (Wert mit Einheit, wie die Standardkacheln). Einstellbar sind Schriftgröße
+     * und Warn-/Alarmfarbe ab einer Schwelle (wie die Zonen der Rundinstrumente). Frühere Felder {@code decimals},
+     * {@code prefix} und {@code suffix} hatten keine Wirkung und werden beim Import ignoriert.
+     */
     public static final class TileWidgetConfig implements WidgetConfig {
-        public final int decimals;
-        public final String prefix;   // Vor dem Wert (z. B. "λ ")
-        public final String suffix;   // Nach dem Wert (Einheit)
-        public final double warnFrom;
-        public final double alarmFrom;
+        static final int MIN_TEXT_SP = 10;
+        static final int MAX_TEXT_SP = 48;
+        static final int DEFAULT_TEXT_SP = 18;
+
+        public final double warnFrom;    // NaN = keine Warnfarbe
+        public final double alarmFrom;   // NaN = keine Alarmfarbe
         public final int textSizeSp;
 
-        public TileWidgetConfig(int decimals, String prefix, String suffix,
-                                double warnFrom, double alarmFrom, int textSizeSp) {
-            this.decimals = decimals;
-            this.prefix = prefix;
-            this.suffix = suffix;
+        public TileWidgetConfig(double warnFrom, double alarmFrom, int textSizeSp) {
             this.warnFrom = warnFrom;
             this.alarmFrom = alarmFrom;
-            this.textSizeSp = textSizeSp;
+            this.textSizeSp = clamp(textSizeSp, MIN_TEXT_SP, MAX_TEXT_SP);
         }
 
-        public static TileWidgetConfig createDefault(int pid) {
-            String suffix = "";
-            int dec = 0;
-            if (pid == 0x44) { suffix = " λ"; dec = 3; }
-            else if (pid == 0x05 || pid == 0x0F || pid == 0x46) { suffix = " °C"; dec = 0; }
-            else if (pid == 0x04 || pid == 0x11) { suffix = " %"; dec = 1; }
-            else if (pid == 0x10) { suffix = " g/s"; dec = 2; }
-            else if (pid == 0x0B || pid == 0x33) { suffix = " kPa"; dec = 0; }
-            else if (pid == 0x42) { suffix = " V"; dec = 3; }
-            else if (pid == 0x0C) { suffix = " U/min"; dec = 0; }
-            else if (pid == 0x0D) { suffix = " km/h"; dec = 0; }
-            else if (pid == 0x06 || pid == 0x07 || pid == 0x08 || pid == 0x09) { suffix = " %"; dec = 1; }
-            return new TileWidgetConfig(dec, "", suffix, Double.NaN, Double.NaN, 18);
+        public static TileWidgetConfig createDefault() {
+            return new TileWidgetConfig(Double.NaN, Double.NaN, DEFAULT_TEXT_SP);
         }
 
         public JSONObject toJson() throws JSONException {
             JSONObject o = new JSONObject();
-            o.put("decimals", decimals);
-            o.put("prefix", prefix);
-            o.put("suffix", suffix);
             if (!Double.isNaN(warnFrom)) o.put("warnFrom", warnFrom);
             if (!Double.isNaN(alarmFrom)) o.put("alarmFrom", alarmFrom);
             o.put("textSizeSp", textSizeSp);
@@ -257,59 +276,65 @@ public final class DashboardLayout {
         }
 
         public static TileWidgetConfig fromJson(JSONObject o) throws JSONException {
-            int decimals = o.getInt("decimals");
-            String prefix = o.optString("prefix", "");
-            String suffix = o.optString("suffix", "");
             double warnFrom = o.optDouble("warnFrom", Double.NaN);
             double alarmFrom = o.optDouble("alarmFrom", Double.NaN);
-            int textSizeSp = o.optInt("textSizeSp", 18);
-            return new TileWidgetConfig(decimals, prefix, suffix, warnFrom, alarmFrom, textSizeSp);
+            // Klemmen im Konstruktor (10–48 sp)
+            int textSizeSp = o.optInt("textSizeSp", DEFAULT_TEXT_SP);
+            return new TileWidgetConfig(warnFrom, alarmFrom, textSizeSp);
         }
 
     }
 
     // ---------- GRAPH_OVERLAY Config ----------
+    /**
+     * Verlauf einer PID (die PID-Referenz des Widgets). Mehrere Kurven in einem Widget, Gitter- und Legendenschalter
+     * gab es nur im Modell, nicht in der Anzeige; {@code pids}, {@code showGrid} und {@code showLegend} werden beim
+     * Import ignoriert. Der Typname bleibt für gespeicherte Layouts {@code GRAPH_OVERLAY}.
+     */
     public static final class GraphOverlayConfig implements WidgetConfig {
-        public final String[] pids;        // PIDs für die Überlagerung (Hex-Strings)
-        public final double min, max;      // Y-Achsenbereich (NaN = auto aus GaugeScale)
-        public final boolean showGrid;
-        public final boolean showLegend;
+        public final double min, max;      // Y-Achsenbereich (NaN = wie die GRAPH-Seite)
 
-        public GraphOverlayConfig(String[] pids, double min, double max,
-                                  boolean showGrid, boolean showLegend) {
-            this.pids = pids;
+        public GraphOverlayConfig(double min, double max) {
             this.min = min;
             this.max = max;
-            this.showGrid = showGrid;
-            this.showLegend = showLegend;
         }
 
         public static GraphOverlayConfig createDefault() {
-            return new GraphOverlayConfig(new String[]{"0C", "0D", "05"},
-                    Double.NaN, Double.NaN, true, true);
+            return new GraphOverlayConfig(Double.NaN, Double.NaN);
+        }
+
+        /**
+         * Y-Bereich aus den eigenen Werten, wo gesetzt, sonst den Standardwerten. Liegt das so aufgelöste Max nicht
+         * über dem Min (z. B. nur Y-Min über dem Standard-Max), gelten beide Standardwerte.
+         * @return {min, max}
+         */
+        public double[] range(double defaultMin, double defaultMax) {
+            if (!rangeValid(defaultMin, defaultMax)) return new double[] {defaultMin, defaultMax};
+            return new double[] {resolvedMin(defaultMin), resolvedMax(defaultMax)};
+        }
+
+        /** true, wenn das aufgelöste Max über dem aufgelösten Min liegt (Prüfung im Editor). */
+        public boolean rangeValid(double defaultMin, double defaultMax) {
+            return resolvedMax(defaultMax) > resolvedMin(defaultMin);
+        }
+
+        private double resolvedMin(double defaultMin) {
+            return Double.isNaN(min) || Double.isInfinite(min) ? defaultMin : min;
+        }
+
+        private double resolvedMax(double defaultMax) {
+            return Double.isNaN(max) || Double.isInfinite(max) ? defaultMax : max;
         }
 
         public JSONObject toJson() throws JSONException {
             JSONObject o = new JSONObject();
-            JSONArray arr = new JSONArray();
-            for (String p : pids) arr.put(p);
-            o.put("pids", arr);
             if (!Double.isNaN(min)) o.put("min", min);
             if (!Double.isNaN(max)) o.put("max", max);
-            o.put("showGrid", showGrid);
-            o.put("showLegend", showLegend);
             return o;
         }
 
         public static GraphOverlayConfig fromJson(JSONObject o) throws JSONException {
-            JSONArray arr = o.getJSONArray("pids");
-            String[] pids = new String[arr.length()];
-            for (int i = 0; i < arr.length(); i++) pids[i] = arr.getString(i);
-            double min = o.optDouble("min", Double.NaN);
-            double max = o.optDouble("max", Double.NaN);
-            boolean showGrid = o.optBoolean("showGrid", true);
-            boolean showLegend = o.optBoolean("showLegend", true);
-            return new GraphOverlayConfig(pids, min, max, showGrid, showLegend);
+            return new GraphOverlayConfig(o.optDouble("min", Double.NaN), o.optDouble("max", Double.NaN));
         }
 
     }
