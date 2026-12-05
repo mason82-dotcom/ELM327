@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.os.SystemClock;
+import android.util.TypedValue;
 import android.view.View;
 
 /**
@@ -19,6 +21,12 @@ final class TrendView extends View {
     private double min;
     private double max;
     private String unit = "";
+    /** Name im Vorlesetext („Verlauf Drehzahl, …“). */
+    private String title = "";
+    private final float labelSize;
+    /** Vorlesetext höchstens alle paar Sekunden neu (nicht bei jedem Wert). */
+    private static final long DESCRIPTION_INTERVAL_MS = 5000;
+    private long describedAt;
 
     TrendView(Context context) {
         super(context);
@@ -28,6 +36,8 @@ final class TrendView extends View {
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeJoin(Paint.Join.ROUND);
         label.setColor(Palette.MUTED);
+        // Achsenschrift in sp, folgt der Systemschriftgröße (vorher 12 dp, wie GaugeView minSmall)
+        labelSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, context.getResources().getDisplayMetrics());
     }
 
     void show(TrendBuffer buffer, double min, double max, String unit) {
@@ -35,7 +45,25 @@ final class TrendView extends View {
         this.min = min;
         this.max = max;
         this.unit = unit;
+        describe();
         invalidate();
+    }
+
+    void setTitle(String title) {
+        this.title = title == null ? "" : title;
+        describe();
+    }
+
+    /** Neuer Wert oder Lücke im Puffer: neu zeichnen, Vorlesetext gedrosselt nachführen. */
+    void dataChanged() {
+        if (SystemClock.uptimeMillis() - describedAt >= DESCRIPTION_INTERVAL_MS) describe();
+        invalidate();
+    }
+
+    private void describe() {
+        describedAt = SystemClock.uptimeMillis();
+        double last = buffer == null ? Double.NaN : buffer.latestValid();
+        setContentDescription(A11yText.trend(title, min, max, unit, last));
     }
 
     @Override
@@ -43,7 +71,7 @@ final class TrendView extends View {
         float w = getWidth(), h = getHeight();
         float pad = h * 0.06f;
         float density = getResources().getDisplayMetrics().density;
-        label.setTextSize(12f * density);
+        label.setTextSize(labelSize);
         line.setStrokeWidth(3f * density);
         float left = label.measureText("00000 ") + pad;
         // oben Platz für die Einheit, damit sie weder die Kurve (rechts oben) noch die „0“ (links unten) überdeckt
