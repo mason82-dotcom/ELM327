@@ -140,7 +140,7 @@ public final class ObdSession {
 
     /** Wird beim Verbinden neu befüllt und parallel vom Polling gelesen. */
     private final List<ObdPid> activePids = new CopyOnWriteArrayList<>();
-    private final CsvLogger csv = new CsvLogger(this::append);
+    private final CsvLogger csv = new CsvLogger(this::append, this::clockNow);
     private final Map<Integer, Double> latestValues = new ConcurrentHashMap<>();
     private final Map<Integer, Long> latestSequences = new ConcurrentHashMap<>();
     /** Zeitpunkt (elapsedRealtime) des letzten frischen Werts je PID; Grundlage des Alterslimits. */
@@ -689,7 +689,7 @@ public final class ObdSession {
      *                   CSV; weitere Werte derselben Antwort (Gang neben ATF) zählen nicht doppelt
      * @return false nach einem Sitzungswechsel (dann wurde nichts veröffentlicht)
      */
-    private boolean publishLive(int session, ObdPid pid, double value, String text, long latency, String raw,
+    boolean publishLive(int session, ObdPid pid, double value, String text, long latency, String raw,
             boolean ownRequest) {
         if (ownRequest) {
             samples.incrementAndGet();

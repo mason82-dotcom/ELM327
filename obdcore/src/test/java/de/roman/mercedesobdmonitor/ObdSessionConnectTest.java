@@ -32,6 +32,8 @@ public class ObdSessionConnectTest {
     private static final class Recorder implements ObdSession.Listener {
         final List<String> status = new CopyOnWriteArrayList<>();
         final List<String> console = new CopyOnWriteArrayList<>();
+        final List<Double> speedSamples = new CopyOnWriteArrayList<>();   // PID 0D in km/h
+        @Override public void onPidSample(int pid, double value) { if (pid == 0x0D) speedSamples.add(value); }
         @Override public void render(ObdSession.State s) { }
         @Override public void onStatus(String text) { status.add(text); }
         @Override public void onConsole(String text) { console.add(text); }
@@ -51,6 +53,7 @@ public class ObdSessionConnectTest {
 
     private java.util.function.LongSupplier savedClock;
     private ElmFake fake;
+    private ElmFake second;
     private ObdSession session;
     private Recorder ui;
 
@@ -69,6 +72,7 @@ public class ObdSessionConnectTest {
     public void tearDown() throws Exception {
         session.disconnect();
         fake.close();
+        if (second != null) second.close();
         Elm327Client.clock = savedClock;
     }
 
@@ -83,6 +87,15 @@ public class ObdSessionConnectTest {
             case "AT@1": return "?";
             default: return cmd.startsWith("AT") ? "OK" : "NO DATA";
         }
+    }
+
+    /** Wie {@link #answer}, aber meldet PID 0D (Geschwindigkeit) und antwortet darauf mit {@code speedAnswer}. */
+    private static java.util.function.Function<String, String> withSpeed(String speedAnswer) {
+        return cmd -> {
+            if (cmd.equals("0100")) return "41 00 00 08 00 00";   // nur PID 0D
+            if (cmd.equals("010D")) return speedAnswer;
+            return answer(cmd);
+        };
     }
 
     private static void await(String what, BooleanSupplier ok) throws InterruptedException {
@@ -123,5 +136,61 @@ public class ObdSessionConnectTest {
         assertTrue(session.wasUserDisconnect());
         await("Status „Getrennt“", () -> ui.statusStartsWith("Getrennt"));
         assertEquals("Getrennt", ui.status.get(ui.status.size() - 1));
+    }
+
+    /**
+     * Der Fall aus dem Review von 1.17.1: Die alte Verbindung hat eine Antwort angefordert, die erst nach dem
+     * Wechsel eintrifft. Ihr Wert (5 km/h) darf in der neuen Sitzung nie erscheinen; dort gilt nur, was die neue
+     * Verbindung liefert (50 km/h).
+     */
+    @Test
+    public void lateAnswerOfThePreviousConnectionNeverShowsInTheNewSession() throws Exception {
+        fake.answers = withSpeed("@delay=1500;7E803410D05");      // alt: 5 km/h, aber 1,5 s zu spät
+        connect();
+        await("Abfrage von PID 0D an der alten Verbindung", () -> fake.received.contains("010D"));
+        assertTrue("vor dem Wechsel darf noch nichts angekommen sein", ui.speedSamples.isEmpty());
+
+        second = new ElmFake();
+        second.answers = withSpeed("7E803410D32");                // neu: 50 km/h, sofort
+        int oldId = session.sessionId();
+        assertTrue(session.startForTest("127.0.0.1", second.port(), ElmLink.Tcp.opener("127.0.0.1", second.port(), null)));
+        assertTrue("neue Sitzungskennung", session.sessionId() != oldId);
+        try {
+            await("Messwert der neuen Verbindung", () -> ui.speedSamples.contains(50.0));
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + " | status=" + ui.status + " | console=" + ui.console + " | gesendet=" + second.received + " | samples=" + ui.speedSamples);
+        }
+
+        Thread.sleep(2000);   // die Zeit, in der die späte Antwort der alten Verbindung eintreffen würde
+        assertFalse("später Wert der alten Verbindung ist aufgetaucht: " + ui.speedSamples, ui.speedSamples.contains(5.0));
+        assertEquals(50.0, ui.speedSamples.get(ui.speedSamples.size() - 1), 0.0);
+    }
+
+    /**
+     * Die Schutzprüfung selbst, ohne Zeitabhängigkeit: Ein Wert, der mit der Kennung der alten Sitzung veröffentlicht
+     * wird (späte Antwort), wird abgewiesen und erscheint weder im Cache noch in der Anzeige; mit der aktuellen
+     * Kennung kommt er an.
+     */
+    @Test
+    public void valueWithAStaleSessionIdIsRejected() throws Exception {
+        connect();
+        int oldId = session.sessionId();
+        second = new ElmFake();
+        second.answers = ObdSessionConnectTest::answer;
+        assertTrue(session.startForTest("127.0.0.1", second.port(), ElmLink.Tcp.opener("127.0.0.1", second.port(), null)));
+        int newId = session.sessionId();
+        assertTrue(newId != oldId);
+
+        ObdPid speed = null;
+        for (ObdPid p : ObdPid.defaultPids()) if (p.pid == 0x0D) speed = p;
+        assertTrue("PID 0D bekannt", speed != null);
+
+        assertFalse("alte Sitzung muss abgewiesen werden",
+                session.publishLive(oldId, speed, 5.0, "5 km/h", 10, "7E803410D05", true));
+        assertFalse("kein Wert der alten Sitzung in der Anzeige", ui.speedSamples.contains(5.0));
+        assertTrue("aktuelle Sitzung wird angenommen",
+                session.publishLive(newId, speed, 50.0, "50 km/h", 10, "7E803410D32", true));
+        assertTrue(ui.speedSamples.contains(50.0));
+        assertFalse(ui.speedSamples.contains(5.0));
     }
 }
