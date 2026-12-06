@@ -82,6 +82,13 @@ public final class StarterTest {
     static final double ECU_SUPPLY_DROP = 0.2;
     private double ecuRest = Double.NaN;
     private double ecuCharge = Double.NaN;
+    /**
+     * Verworfene Lesung von 01 42 (außerhalb {@link #PLAUSIBLE_MIN}…{@link #PLAUSIBLE_MAX}), NaN = keine. Am C350 lieferte
+     * das Motorsteuergerät am 06.12.2026 vor dem Start 0,0 V (Platzhalter, alle Mode-01-Werte waren 0) – ungeprüft
+     * übernommen ergab das „Ruhe 0,2 V“ und einen Anlass-Einbruch von −2,8 V.
+     */
+    private double ecuRestRejected = Double.NaN;
+    private double ecuChargeRejected = Double.NaN;
 
     private long waitStart;
     /** Proben der letzten {@link #REF_WINDOW_MS} vor dem Anlassen: {Zeit, Spannung}. */
@@ -291,12 +298,21 @@ public final class StarterTest {
 
     /** Steuergerät-Spannung 01 42 am Ende der Ruhemessung (NaN = nicht gelesen). */
     public void setEcuRest(double volts) {
-        ecuRest = volts;
+        boolean ok = plausibleEcu(volts);
+        ecuRest = ok ? volts : Double.NaN;
+        ecuRestRejected = ok ? Double.NaN : volts;
     }
 
     /** Steuergerät-Spannung 01 42 nach der Ladungsmessung (NaN = nicht gelesen). */
     public void setEcuCharge(double volts) {
-        ecuCharge = volts;
+        boolean ok = plausibleEcu(volts);
+        ecuCharge = ok ? volts : Double.NaN;
+        ecuChargeRejected = ok ? Double.NaN : volts;
+    }
+
+    /** Nur Bordnetzwerte gelten als Abgleich; NaN (nicht gelesen) wird nicht als verworfen gemeldet. */
+    private static boolean plausibleEcu(double v) {
+        return !Double.isNaN(v) && v >= PLAUSIBLE_MIN && v <= PLAUSIBLE_MAX;
     }
 
     /**
@@ -481,12 +497,17 @@ public final class StarterTest {
         // Einbruch beim Anlassen misst nur der Adapter; bei ungenauem Adapter um die Ruhe-Abweichung verschoben schätzen
         double offset = inaccurate ? restOffset() : 0;
         double crankEst = Double.isNaN(offset) ? Double.NaN : crankMin - offset;
-        Rating rRest = rateRest(restV);
+        // Adapter ungenau und kein gültiger Ruhewert vom Steuergerät: die Ruhespannung des Adapters ist dann nicht bewertbar
+        boolean restUntrusted = inaccurate && Double.isNaN(ecuRest);
+        Rating rRest = restUntrusted ? Rating.UNKNOWN : rateRest(restV);
         Rating rCrank = crankMissed || Double.isNaN(crankEst) ? Rating.UNKNOWN : rateCrank(crankEst, temp);
         Rating rCharge = rateCharge(charge);
         String source = inaccurate ? " (aus Motorsteuergerät 01 42 + " + fmt1(ECU_SUPPLY_DROP) + " V)" : "";
 
-        if (!Double.isNaN(restV)) {
+        if (restUntrusted && !Double.isNaN(rest)) {
+            b.append("Ruhespannung (Zündung an, Motor aus): Adapter ").append(fmtV(rest))
+                    .append(" V – nicht bewertbar (Adapter misst ungenau, kein gültiger Wert vom Steuergerät)\n");
+        } else if (!Double.isNaN(restV)) {
             b.append("Ruhespannung (Zündung an, Motor aus): ").append(fmtV(restV)).append(" V").append(source)
                     .append(" – ").append(restText(rRest)).append('\n');
         }
@@ -528,6 +549,8 @@ public final class StarterTest {
         }
         String check = adapterCheck(chargeAtrv, inaccurate);
         if (check != null) b.append(check).append('\n');
+        String rejected = rejectedEcuText();
+        if (rejected != null) b.append(rejected).append('\n');
         if (!Double.isNaN(rpmAfter)) {
             b.append("Motor danach: ").append(Math.round(rpmAfter)).append(" U/min (01 0C)").append('\n');
         } else if (phase == Phase.DONE) {
@@ -550,6 +573,16 @@ public final class StarterTest {
         return b.toString().trim();
     }
 
+    /** Hinweis auf verworfene Lesungen von 01 42; null, wenn keine verworfen wurde. */
+    String rejectedEcuText() {
+        List<String> parts = new ArrayList<>();
+        if (!Double.isNaN(ecuRestRejected)) parts.add("vor dem Start " + fmtV(ecuRestRejected) + " V");
+        if (!Double.isNaN(ecuChargeRejected)) parts.add("nach dem Start " + fmtV(ecuChargeRejected) + " V");
+        if (parts.isEmpty()) return null;
+        return "Motorsteuergerät (01 42) " + String.join(", ", parts) + " – kein gültiger Messwert, verworfen (das "
+                + "Steuergerät liefert beim Einschalten zeitweise Platzhalter); dieser Abgleich entfällt.";
+    }
+
     /** Abgleichzeile Adapter ↔ Motorsteuergerät; null, wenn 01 42 nicht gelesen wurde. */
     String adapterCheck() {
         double c = charge();
@@ -569,7 +602,8 @@ public final class StarterTest {
         if (parts.isEmpty()) return null;
         sb.append(String.join(" · ", parts));
         sb.append(inaccurate
-                ? "\n  Adapter misst ungenau: Ruhe- und Ladespannung nach dem Steuergerät bewertet (es misst an seiner "
+                ? "\n  Adapter misst ungenau: " + (Double.isNaN(ecuRest) ? "Ladespannung" : Double.isNaN(ecuCharge)
+                        ? "Ruhespannung" : "Ruhe- und Ladespannung") + " nach dem Steuergerät bewertet (es misst an seiner "
                 + "Versorgung, angenommen " + fmt1(ECU_SUPPLY_DROP) + " V unter der Batterie). Den Einbruch beim Anlassen "
                 + "misst nur der Adapter schnell genug – grob geschätzt; zur Kontrolle einmal mit einem Multimeter direkt "
                 + "an der Batterie messen."

@@ -2,6 +2,19 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
+## Version 1.18.1 (Monitor) / 0.26.1 (Dashboard): Starttest verwirft ungültige Steuergerät-Spannung
+
+Keine neuen Befehle; `CommandSafety` unverändert.
+
+- **Fehler im Starttest behoben:** Am C350 meldete das Motorsteuergerät am 06.12.2026 vor dem Start auf `01 42`
+  0,0 V – ein Platzhalter (in dieser Phase waren alle Mode-01-Werte 0). Der Starttest übernahm den Wert ungeprüft und
+  meldete „Ruhespannung 0,2 V, entladen“, einen Anlass-Einbruch von −2,8 V und „Batterie entladen oder verschlissen“.
+  Jetzt gelten nur Lesungen zwischen 5 und 18 V als Abgleich; eine verworfene Lesung steht als eigener Hinweis im
+  Bericht. Misst der Adapter nachweislich ungenau und fehlt ein gültiger Ruhewert vom Steuergerät, bleibt die
+  Ruhespannung „nicht bewertbar“, statt den Adapterwert zu bewerten.
+- Test `StarterTestTest.ecuPlaceholderZeroIsRejected` mit den Werten vom 06.12. (ATRV 10,7 / 7,7 / 13,1 V, 01 42
+  0,0 / 14,2 V).
+
 ## Version 1.18.0 (Monitor) / 0.26.0 (Dashboard): Service-Labor (nur Anzeige und Simulation)
 
 Keine neuen Befehle; `CommandSafety` unverändert. Beide Apps senden aus dem Service-Labor nichts an Adapter oder Fahrzeug
