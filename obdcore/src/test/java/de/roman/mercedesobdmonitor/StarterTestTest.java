@@ -345,6 +345,46 @@ public class StarterTestTest {
         assertTrue(r, r.contains("stimmt überein"));
     }
 
+    /**
+     * C350 06.12.2026: Das Motorsteuergerät meldete vor dem Start 0,0 V (Platzhalter). Vorher wurde daraus „Ruhe 0,2 V,
+     * entladen“ und ein Anlass-Einbruch von −2,8 V; jetzt wird die Lesung verworfen und offen ausgewiesen.
+     */
+    @Test
+    public void ecuPlaceholderZeroIsRejected() {
+        StarterTest t = new StarterTest(Double.NaN);
+        play(t, 1000, new double[][] {{3500, 10.7}, {2000, 10.7}, {1600, 7.7}, {400, 10.9}, {21_000, 13.1}});
+        t.setEcuRest(0.0);
+        t.setEcuCharge(14.2);
+        assertEquals(StarterTest.Phase.DONE, t.phase());
+        assertTrue(t.adapterInaccurate());   // Ladung 13,1 gegen 14,4 V – der Adapter misst weiterhin zu tief
+        String r = t.report(1102);
+        assertFalse(r, r.contains("Ruhespannung (Zündung an, Motor aus): 0,2 V"));
+        assertTrue(r, r.contains("Adapter misst ungenau: Ladespannung nach dem Steuergerät bewertet"));
+        assertFalse(r, r.contains("-2,8"));
+        assertFalse(r, r.contains("Batterie entladen"));
+        assertTrue(r, r.contains("Ruhespannung (Zündung an, Motor aus): Adapter 10,7 V – nicht bewertbar"));
+        assertTrue(r, r.contains("Motorsteuergerät (01 42) vor dem Start 0,0 V – kein gültiger Messwert, verworfen"));
+        assertTrue(r, r.contains("Adapter tiefster Wert 7,7 V – nicht bewertbar"));
+        assertTrue(r, r.contains("Ladespannung nach dem Start: 14,4 V (aus Motorsteuergerät 01 42 + 0,2 V) – Lichtmaschine lädt"));
+        assertTrue(r, r.contains("Ladung 13,1 / 14,2 V"));
+        assertFalse(r, r.contains("Ruhe 10,7 / 0,0"));
+        assertTrue(r, r.contains("Nicht bewertet: Ruhespannung"));
+    }
+
+    @Test
+    public void implausibleEcuValuesAreRejectedButMissingOnesAreNotReported() {
+        StarterTest t = healthyStart(8, 10.4, 900, 14.1);
+        t.setEcuRest(25.0);
+        t.setEcuCharge(Double.NaN);
+        String r = t.report(720);
+        assertTrue(r, r.contains("Motorsteuergerät (01 42) vor dem Start 25,0 V – kein gültiger Messwert, verworfen"));
+        assertFalse(r, r.contains(", nach dem Start"));
+        assertTrue(r, r.contains("Ruhespannung (Zündung an, Motor aus): 12,5 V – gut geladen"));   // Adapter gilt als genau
+        StarterTest u = healthyStart(8, 10.4, 900, 14.1);
+        u.setEcuRest(Double.NaN);
+        assertFalse(u.report(720).contains("verworfen"));
+    }
+
     @Test
     public void withoutEcuVoltageNoCheckLine() {
         String r = healthyStart(8, 10.4, 900, 14.1).report(720);
