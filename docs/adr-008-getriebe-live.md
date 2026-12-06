@@ -1,6 +1,6 @@
 # ADR-008: Gang und ATF-Temperatur live im Dashboard, mit ATF-Warnung
 
-**Status:** Angenommen (21.11.2026) – am C350 im Fahrbetrieb noch zu bestätigen
+**Status:** Angenommen (21.11.2026), am C350 im Fahrbetrieb bestätigt (22.11.2026, erneut 06.12.2026)
 **Datum:** 21.11.2026
 **Entscheidet:** Betreiber (mason)
 **Bezug:** [ADR-001](adr-001-atf-temperatur.md) (ändert dort den Punkt „kein Dauer-Polling“),
@@ -97,4 +97,9 @@ Werte +10–15 % langsamer (Drehzahl alle 2,35 s statt 2,0–2,15 s) – wie abg
 ob er fällig ist (nicht als erste Anfrage nach einem Neuaufbau, mit 25 ms Abstand danach); im Emulator 2,03 s
 Median, 2,07 s p95. Getriebe-Zeitüberschreitungen zählen nicht mehr in den Verbindungszähler der PIDs, nur in die
 Abschaltung nach drei Fehlschlägen. `uitest.sh` prüft den Takt über das Proxy-Protokoll (Median ≤ 2,6 s).
+
+**Bestätigung am C350 (06.12.2026, zwei Fahrten, 15 und 12 min):** Gang und ATF kamen
+im Median alle 2,08–2,10 s (p95 2,3–2,6 s), also im Takt aus dem Emulator; ATF kalt 3 → 40 °C und warm 39 → 59 °C,
+Gang 0–7 plausibel zur Geschwindigkeit. Die übrigen Werte liefen weiter (Drehzahl median 2,4 s). Keine
+Selbstabschaltung und kein Verbindungsabbruch durch den Getriebeblock.
 

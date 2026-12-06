@@ -1,6 +1,8 @@
 # ADR-010 – W204-Servicefunktionen: isoliertes Labor-Konzept
 
-**Stand:** 20.11.2026, neu auf `main` aufgesetzt am 05.12.2026 (vorher als ADR-008 im PR #46, die Nummer ist seit 21.11. vergeben) · **Status:** Forschung / Simulator, keine Fahrzeugfreigabe, keine neuen Befehle
+**Status:** Forschung / Simulator – keine Fahrzeugfreigabe, keine neuen Befehle
+**Datum:** 20.11.2026, neu auf `main` aufgesetzt am 05.12.2026 (vorher als ADR-008 im PR #46, die Nummer ist seit 21.11. vergeben)
+**Fortgeführt durch:** [ADR-011](adr-011-service-labor-anzeige.md) (Anzeige in beiden Apps, kein Sendeweg)
 **Fahrzeug:** Mercedes C350 S204, M272, 2008, 7G-Tronic.
 **Ziel:** Die vom Betreiber gewünschten Funktionen (DTC-Löschen, Schiebedach öffnen/schließen,
 Codierung, EEPROM, Stellglieder) nachvollziehbar bewerten, ohne den bestehenden

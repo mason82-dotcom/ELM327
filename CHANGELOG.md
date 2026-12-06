@@ -2,6 +2,13 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
+## Dokumentation (06.12.2026, keine neue Version)
+
+- ADR-008 (Gang/ATF live): am C350 bestätigt, Takt 2,1 s im Fahrbetrieb (Fahrten 22.11. und 06.12.).
+- ADR-002 (Bus mitlesen): Ergebnis vom 22.11. nachgetragen – der WLAN-Adapter bestätigt `ATCRA` ohne Adresse nicht,
+  gefiltertes Mitlesen (Option C) ist mit ihm deshalb nicht möglich; Umsetzungsschritt 9 abgeschlossen.
+- ADR-010: Kopf wie bei den übrigen Entscheidungen (Status, Datum, Verweis auf ADR-011).
+
 ## Version 1.18.0 (Monitor) / 0.26.0 (Dashboard): Service-Labor (nur Anzeige und Simulation)
 
 Keine neuen Befehle; `CommandSafety` unverändert. Beide Apps senden aus dem Service-Labor nichts an Adapter oder Fahrzeug

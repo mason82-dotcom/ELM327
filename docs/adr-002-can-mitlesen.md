@@ -1,6 +1,7 @@
 # ADR-002: Passives Mitlesen der Bus-Botschaften am OBD-Port
 
-**Status:** Angenommen – Teil A nach dem Lauf am C350 (21.11.2026), gefiltertes Mitlesen (Option C) ergänzt (22.11.2026)
+**Status:** Angenommen – Teil A nach dem Lauf am C350 (21.11.2026), gefiltertes Mitlesen (Option C) ergänzt (22.11.2026);
+Option C mit dem WLAN-Adapter des C350 nicht nutzbar (Lauf 22.11.2026, siehe unten)
 **Datum:** 20.11.2026, fortgeschrieben 22.11.2026
 **Entscheidet:** Betreiber (mason)
 
@@ -111,4 +112,16 @@ Abbrüche mitten im Lauf behalten die gesammelten Ergebnisse; die Verbindung wir
 
 8. [x] Freigaben und Tests (`CommandSafety`, Terminal gesperrt), Ablauf in `DiagnosticJobs.readCanMonitor`,
    `reconnectInit` mit `ATCRA`, Bericht je Kennung.
-9. [ ] Am C350 erneut „Bus mitlesen“ bei laufendem Motor und warm; Ergebnis hier eintragen.
+9. [x] Am C350 erneut „Bus mitlesen“ (Prüfplanbericht 22.11.2026), Ergebnis unten.
+
+## Fahrzeugtest 22.11.2026: Option C mit diesem Adapter nicht nutzbar
+
+- **Ungefiltert:** nach etwa 0,1 s `BUFFER FULL`; je Lauf erschien nur eine Kennung (`0x203`, `0x75E` bzw. `0x201`).
+- **Gefiltert:** Der WLAN-Adapter beantwortete `ATCRA` ohne Adresse (Filter zurücksetzen) nicht mit „OK“. Nach der
+  Regel oben setzt die App dann **keinen** Filter – richtig so, sonst bliebe ein Filter über jeden Neuaufbau stehen.
+  Damit ist gefiltertes Mitlesen mit diesem Adapter nicht möglich; der Lauf endet nach dem ungefilterten Teil.
+- **Fehler dabei (behoben in 1.16.1/0.24.1):** Die App verlangte am Ende trotzdem die Bestätigung des Zurücksetzens
+  und baute die Verbindung jedes Mal neu auf. Seitdem wird das Zurücksetzen nur nach einem gesetzten Filter verlangt.
+- **Folge:** Ölstand, Öltemperatur, ATF und Gang vom Bus bleiben mit diesem Adapter unerreichbar; ATF und Gang
+  kommen weiter über ADR-001/008. Ein neuer Versuch lohnt nur mit einem Adapter, der `ATCRA` ohne Adresse
+  bestätigt (z. B. ein echter ELM327 oder OBDLink); die Freigaben bleiben dafür bestehen.
