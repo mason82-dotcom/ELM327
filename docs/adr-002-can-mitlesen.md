@@ -125,3 +125,12 @@ Abbrüche mitten im Lauf behalten die gesammelten Ergebnisse; die Verbindung wir
 - **Folge:** Ölstand, Öltemperatur, ATF und Gang vom Bus bleiben mit diesem Adapter unerreichbar; ATF und Gang
   kommen weiter über ADR-001/008. Ein neuer Versuch lohnt nur mit einem Adapter, der `ATCRA` ohne Adresse
   bestätigt (z. B. ein echter ELM327 oder OBDLink); die Freigaben bleiben dafür bestehen.
+
+**Weitere Läufe (Prüfplanbericht Dashboard 0.25.2):**
+
+| Datum | ungefiltert | gefiltert | Einordnung |
+|---|---|---|---|
+| 05.12.2026, 15:42 (Leerlauf, 60 °C) | 1,0 s, **0 Frames** | lief; alle fünf Kennungen „nicht empfangen“ | Der Adapter bestätigte das Zurücksetzen hier – womöglich ein anderer Adapter als am 22.11. (welcher, ist nicht festgehalten). Er empfing aber auch ungefiltert nichts; ob `ATMA` bei ihm überhaupt Frames liefert, ist offen. |
+| 06.12.2026, 14:23 und 14:56 (Fahrt) | je 0,1 s, 13 Frames, `BUFFER FULL`, je Lauf nur eine Kennung (`0x003` bzw. `0x005`) | übersprungen – Zurücksetzen nicht bestätigt | wie 22.11. |
+
+Damit bleibt es bei der Folgerung oben: Mit den vorhandenen Adaptern sind keine passiven Bus-Werte zu holen.

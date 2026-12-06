@@ -7,6 +7,8 @@ Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 - ADR-008 (Gang/ATF live): am C350 bestätigt, Takt 2,1 s im Fahrbetrieb (Fahrten 22.11. und 06.12.).
 - ADR-002 (Bus mitlesen): Ergebnis vom 22.11. nachgetragen – der WLAN-Adapter bestätigt `ATCRA` ohne Adresse nicht,
   gefiltertes Mitlesen (Option C) ist mit ihm deshalb nicht möglich; Umsetzungsschritt 9 abgeschlossen.
+- ADR-002: Läufe vom 05.12. (Filter bestätigt, aber 0 Frames) und 06.12. (zweimal BUFFER FULL, je eine Kennung,
+  Filter übersprungen) ergänzt.
 - ADR-010: Kopf wie bei den übrigen Entscheidungen (Status, Datum, Verweis auf ADR-011).
 
 ## Version 1.18.0 (Monitor) / 0.26.0 (Dashboard): Service-Labor (nur Anzeige und Simulation)
