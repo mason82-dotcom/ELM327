@@ -37,6 +37,8 @@ public final class LogReplay {
         public final List<TripComputer.Trip> drives = new ArrayList<>();
         public int rows;
         public int skippedRows;
+        /** Ereigniszeilen ({@link CsvLogWriter#formatEvent}): kein Messwert, nicht als übersprungen gezählt. */
+        public int eventRows;
         public int trips;
         /** Nur {@link #readFrom}: ab hier liest das nächste Mal weiter. */
         public long resumeOffset;
@@ -141,6 +143,10 @@ public final class LogReplay {
         void accept(String line, long lineStart) {
             if (line.isEmpty()) return;
             List<String> f = split(line);
+            if (isEvent(f)) {
+                r.eventRows++;
+                return;
+            }
             long t;
             int pid;
             Double value;
@@ -169,6 +175,12 @@ public final class LogReplay {
             long after = tripComputer.openStart();
             if (after < 0) openOffset = -1;
             else if (after != before) openOffset = lineStart;
+        }
+
+        /** value leer und raw mit {@link CsvLogWriter#EVENT_PREFIX}: Ereignis, kein Messwert. */
+        private boolean isEvent(List<String> f) {
+            if (iRaw < 0 || f.size() <= iRaw || !f.get(iRaw).startsWith(CsvLogWriter.EVENT_PREFIX)) return false;
+            return iValue < 0 || f.size() <= iValue || f.get(iValue).isEmpty();
         }
 
         Result finish() {

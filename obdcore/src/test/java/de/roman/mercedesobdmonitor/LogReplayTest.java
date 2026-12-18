@@ -91,6 +91,21 @@ public class LogReplayTest {
         assertTrue(r.summary(), r.summary().contains("2 Zeilen übersprungen"));
     }
 
+    /** Ereigniszeilen (Timeout, Neuaufbau, Diagnose) sind keine Messwerte und gelten nicht als kaputt. */
+    @Test
+    public void eventRowsAreIgnoredNotSkipped() throws IOException {
+        String csv = CsvLogWriter.HEADER + "\n"
+                + "\"2026-12-18 16:42:22.664\";0C;\"Motordrehzahl\";1408.250000;\"U/min\";95;\"7E804410C1601\"\n"
+                + CsvLogWriter.formatEvent("2026-12-18 16:42:24.000", 0x05, "Kühlmittel", 3301, "Timeout") + "\n"
+                + CsvLogWriter.formatEvent("2026-12-18 16:42:25.000", -1, "Verbindung", 0, "unterbrochen") + "\n"
+                + "\"2026-12-18 16:42:26.564\";0C;\"Motordrehzahl\";1400.000000;\"U/min\";177;\"7E804410C15E0\"\n";
+        LogReplay.Result r = LogReplay.read(new BufferedReader(new StringReader(csv)), BERLIN);
+        assertEquals(2, r.rows);
+        assertEquals(2, r.eventRows);
+        assertEquals(0, r.skippedRows);
+        assertTrue(r.summary(), !r.summary().contains("übersprungen"));
+    }
+
     @Test
     public void rejectsForeignFiles() {
         for (String text : new String[] {"", "Datum,Wert\n1,2\n"}) {

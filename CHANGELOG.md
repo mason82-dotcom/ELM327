@@ -2,6 +2,27 @@
 
 Neueste Version zuerst. Monitor = Modul `:app`, Dashboard = Modul `:dashboard`.
 
+## Version 1.18.2 (Monitor) / 0.26.2 (Dashboard): Lücken im CSV-Log werden erklärbar
+
+Keine neuen Befehle; `CommandSafety` unverändert.
+
+- **Ereigniszeilen im CSV-Log:** Im Log vom 18.12.2026 (C350, 11 min) fehlten an fünf Stellen 3,6–13,8 s Messwerte,
+  am 17.12. sogar 15,4 s. Jede Lücke endet mit einer neuen Runde (`1301` Getriebe, dann `0C`); die Runde davor brach
+  nach wenigen PIDs ab. Warum, war nicht zu sehen: Das Log enthielt nur gültige Werte. Jetzt stehen dort auch
+  Zeilen ohne Messwert (Spalte `value` leer, `raw` = `#` + Text, Dauer in `latency_ms`):
+  - je PID: `#Timeout, Prompt resynchronisiert` bzw. `#Timeout, kein Prompt`, `#NO DATA …`, `#Busfehler …`,
+    `#nicht auswertbar …`, `#I/O-Fehler …`;
+  - Getriebe live (`1301`): keine gültige Antwort, Header-Rückweg gescheitert, I/O-Fehler und eine langsame Sequenz
+    (`ATSH7E1`/`21 30`/`ATSH7DF` zusammen über 1 s mehr als `21 30` allein – `latency_ms` der ATF-Zeile misst nur
+    `21 30`);
+  - `01 41` (Fahrzyklus): Zeitüberschreitung;
+  - Verbindung (Spalte `pid` leer): unterbrochen, Neuaufbau erfolgreich bzw. gescheitert mit Dauer;
+  - Diagnosen und formatändernde Terminalbefehle: Beginn und Ende (Live-Abfrage pausiert).
+- **Log importieren:** Ereigniszeilen zählen nicht als „übersprungen“; Trim-Verlauf und Fahrtenbuch bleiben gleich.
+- Auswertung der Logs vom 17./18.12.: [docs/c350-log-20261218.md](docs/c350-log-20261218.md).
+- Tests: `CsvLogWriterTest.eventRowFormat`, `LogReplayTest.eventRowsAreIgnoredNotSkipped`,
+  `ObdSessionConnectTest.failedPollsAreLoggedAsEventRows` (NO DATA und Zeitüberschreitung gegen den Nachbau).
+
 ## Version 1.18.1 (Monitor) / 0.26.1 (Dashboard): Starttest verwirft ungültige Steuergerät-Spannung
 
 Keine neuen Befehle; `CommandSafety` unverändert.

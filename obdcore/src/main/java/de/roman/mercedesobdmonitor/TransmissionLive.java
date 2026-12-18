@@ -23,6 +23,11 @@ public final class TransmissionLive {
     public static final int MAX_FAILURES = 3;
     static final int HEADER_TIMEOUT_MS = 1_500;
     static final int REQUEST_TIMEOUT_MS = 1_800;
+    /**
+     * Brauchen die beiden Header-Wechsel zusammen länger, steht die Sequenz als Ereignis im CSV-Log (latency_ms der
+     * ATF-Zeile misst nur {@code 21 30}). Normal sind 2 × ~100 ms.
+     */
+    public static final long SLOW_SEQUENCE_MS = 1_000;
 
     private TransmissionLive() {
     }

@@ -626,6 +626,7 @@ public final class ObdSession {
                 // out of the try block (NO DATA, link/parser error, timeout, I/O error, session change, a future
                 // new branch) leaves it at "–" – the timeout branch once forgot this (review of #4).
                 boolean fresh = false;
+                long pollStart = eventClock();
                 try {
                     int timeoutMs = firstRequestAfterInit ? LinkPolicy.FIRST_REQUEST_TIMEOUT_MS : LinkPolicy.POLL_TIMEOUT_MS;
                     Elm327Client.CommandResult r = command(session, pid.command(), timeoutMs);
@@ -636,6 +637,8 @@ public final class ObdSession {
                         if (result.outcome == PollOutcome.LINK_ERROR) ioErrors.incrementAndGet();
                         else if (result.outcome == PollOutcome.NO_DATA) noData.incrementAndGet();
                         else parserErrors.incrementAndGet();
+                        logEvent(session, pid.pid, pid.label, r.elapsedMs, outcomeText(result.outcome) + " "
+                                + ElmText.clean(r.raw));
                         continue;
                     }
                     if (!publishLive(session, pid, result.value, pid.format(result.value), r.elapsedMs, r.raw, true)) break;
@@ -649,6 +652,8 @@ public final class ObdSession {
                     // Auf den verspäteten '>'-Prompt warten; erst bei wiederholtem
                     // Timeout oder fehlgeschlagener Resynchronisation neu verbinden.
                     boolean resynced = c.resync(1500);
+                    logEvent(session, pid.pid, pid.label, eventClock() - pollStart,
+                            "Timeout" + (resynced ? ", Prompt resynchronisiert" : ", kein Prompt"));
                     if (pollTimeouts.onTimeout(resynced)) {
                         append("Timeout bei " + pid.command() + " (" + pollTimeouts.consecutive()
                                 + "× in Folge" + (resynced ? "" : ", kein Prompt") + ") · Verbindung wird neu aufgebaut");
@@ -667,6 +672,7 @@ public final class ObdSession {
                     // sie hat den Grund schon gemeldet (Review 01.12.2026).
                     if (userDisconnect || session != sessionGeneration.get() || client != c) break;
                     ioErrors.incrementAndGet();
+                    logEvent(session, pid.pid, pid.label, eventClock() - pollStart, "I/O-Fehler: " + e.getMessage());
                     append("I/O: " + e.getMessage());
                     cancelFuelTrimForConnectionLoss("Verbindungsfehler");
                     closeClientIfCurrent(c);
@@ -760,12 +766,15 @@ public final class ObdSession {
      */
     private void pollTransmission(int session, Elm327Client c, TransmissionLive.Schedule schedule) {
         schedule.started(clockNow());
+        long start = eventClock();
         TransmissionLive.Sample s;
         try {
             s = TransmissionLive.poll(c, () -> closeClientIfCurrent(c));
         } catch (TransmissionLive.HeaderNotRestored e) {
             // Verbindung stand, aber der Header ist nicht sicher 7DF: Verbindung ist verworfen, Getriebe live aus
             if (userDisconnect || session != sessionGeneration.get()) return;
+            logEvent(session, TransmissionLive.KEY_ATF, TransmissionLive.ATF_PID.label, eventClock() - start,
+                    "Header-Rückweg gescheitert: " + e.getMessage());
             timeouts.incrementAndGet();
             schedule.onDropped(e.getMessage());
             invalidateTransmission(session);
@@ -779,11 +788,22 @@ public final class ObdSession {
             // Verbindungsabriss mitten in der Sequenz: normaler Neuaufbau, Getriebe live bleibt an
             if (userDisconnect || session != sessionGeneration.get()) return;
             ioErrors.incrementAndGet();
+            logEvent(session, TransmissionLive.KEY_ATF, TransmissionLive.ATF_PID.label, eventClock() - start,
+                    "I/O-Fehler: " + e.getMessage());
             invalidateTransmission(session);
             append("I/O: " + e.getMessage());
             cancelFuelTrimForConnectionLoss("Verbindungsfehler");
             updateStats();
             return;
+        }
+        long sequenceMs = eventClock() - start;
+        if (!s.valid()) {
+            logEvent(session, TransmissionLive.KEY_ATF, TransmissionLive.ATF_PID.label, sequenceMs,
+                    "keine gültige Antwort (" + s.problem + ")");
+        } else if (sequenceMs - s.elapsedMs > TransmissionLive.SLOW_SEQUENCE_MS) {
+            // latency_ms der ATF-Zeile misst nur 21 30; die Header-Wechsel davor und danach stehen hier
+            logEvent(session, TransmissionLive.KEY_ATF, TransmissionLive.ATF_PID.label, sequenceMs,
+                    "Sequenz ATSH7E1/21 30/ATSH7DF langsam (21 30: " + s.elapsedMs + " ms)");
         }
         if (s.timedOut) {
             // Gezählt, aber nicht im Verbindungszähler der PIDs: antwortet nur das Getriebe nicht, ist die Verbindung
@@ -824,6 +844,7 @@ public final class ObdSession {
 
     /** 01 41 im langsamen Takt: welche Monitore in dieser Fahrt schon abgeschlossen sind. */
     private void pollDriveCycle(int session, Elm327Client c) {
+        long start = eventClock();
         try {
             Elm327Client.CommandResult r = command(session, "0141", LinkPolicy.POLL_TIMEOUT_MS);
             pollTimeouts.onResponse();
@@ -838,6 +859,8 @@ public final class ObdSession {
         } catch (SocketTimeoutException e) {
             timeouts.incrementAndGet();
             boolean resynced = c.resync(1500);
+            logEvent(session, 0x41, "Fahrzyklus (01 41)", eventClock() - start,
+                    "Timeout" + (resynced ? ", Prompt resynchronisiert" : ", kein Prompt"));
             if (pollTimeouts.onTimeout(resynced)) {
                 append("Timeout bei 0141 · Verbindung wird neu aufgebaut");
                 pollTimeouts.reset();
@@ -891,6 +914,8 @@ public final class ObdSession {
     private void reconnectAfterFailure(int session, String host, int port, ElmLink.Opener transport) {
         if (userDisconnect || !monitoring.get() || session != sessionGeneration.get()) return;
         showStatusForConnection(session, "Verbindung unterbrochen · Reconnect …");
+        long start = eventClock();
+        logEvent(session, -1, "Verbindung", 0, "unterbrochen, Neuaufbau beginnt");
         try {
             ElmText.sleepQuiet(2000);
             if (session != sessionGeneration.get()) return;
@@ -906,8 +931,10 @@ public final class ObdSession {
             }
             showStatusForConnection(session, "Wieder verbunden · " + protocol);
             append("Auto-Reconnect erfolgreich");
+            logEvent(session, -1, "Verbindung", eventClock() - start, "Neuaufbau erfolgreich");
         } catch (Exception e) {
             if (session != sessionGeneration.get()) return;
+            logEvent(session, -1, "Verbindung", eventClock() - start, "Neuaufbau gescheitert: " + e.getMessage());
             ioErrors.incrementAndGet();
             closeClientForSession(session);
             updateStats();
@@ -1127,6 +1154,8 @@ public final class ObdSession {
         setBusyForDiagnosis(acceptedSession, acceptedToken, op, true);
         showStatusForDiagnosis(acceptedSession, acceptedToken, title + " läuft …");
 
+        final long diagnosisStart = eventClock();
+        logEvent(acceptedSession, -1, title, 0, "Diagnose beginnt, Live-Abfrage pausiert");
         io.execute(() -> {
             String report;
             boolean canceled;
@@ -1192,6 +1221,9 @@ public final class ObdSession {
                         starterCancel = false;
                     }
                 }
+                // nicht unter dem Sitzungs-Lock (Dateisystem-I/O)
+                logEvent(acceptedSession, -1, title, eventClock() - diagnosisStart,
+                        "Diagnose beendet, Live-Abfrage läuft weiter");
             }
             // Nur ein Sitzungswechsel verwirft das Ergebnis. Eine inzwischen angenommene neue Diagnose
             // (neues Token) verdrängt nur Spinner und Status, nicht das fertige Ergebnis (Review #35–#37).
@@ -1408,6 +1440,8 @@ public final class ObdSession {
             toast("Diagnosevorgang läuft gerade");
             return;
         }
+        final long terminalStart = eventClock();
+        if (exclusive) logEvent(session, -1, "Terminal", 0, cmd + " beginnt, Live-Abfrage pausiert");
         io.execute(() -> {
             try {
                 append("> " + cmd);
@@ -1420,7 +1454,10 @@ public final class ObdSession {
             } catch (IOException e) {
                 append("Terminalfehler: " + e.getMessage());
             } finally {
-                if (exclusive) exclusiveRequest.set(false);
+                if (exclusive) {
+                    exclusiveRequest.set(false);
+                    logEvent(session, -1, "Terminal", eventClock() - terminalStart, cmd + " beendet");
+                }
             }
         });
     }
@@ -1613,6 +1650,30 @@ public final class ObdSession {
             if (listener != null) listener.onStatus(s);
             notifyObserver();
         });
+    }
+
+    /**
+     * Ereigniszeile ins CSV-Log (kein Messwert): erklärt Lücken – vorher standen dort nur gültige Werte, Timeouts,
+     * NO DATA, Neuaufbau und Diagnosen fehlten (Log 18.12.2026, Lücken bis 15 s). Nur für die laufende Sitzung.
+     * @param key PID bzw. Schlüssel, -1 für ein Ereignis der Verbindung
+     */
+    private void logEvent(int session, int key, String label, long durationMs, String note) {
+        if (!SessionEpoch.matchesGeneration(session, sessionGeneration.get())) return;
+        csv.recordEvent(System.currentTimeMillis(), key, label, Math.max(0, durationMs), note);
+    }
+
+    /** Uhr der Ereignisdauern: dieselbe wie latency_ms ({@link Elm327Client#clock}), damit beide vergleichbar sind. */
+    private static long eventClock() {
+        return Elm327Client.clock.getAsLong();
+    }
+
+    static String outcomeText(PollOutcome outcome) {
+        return switch (outcome) {
+            case NO_DATA -> "NO DATA";
+            case LINK_ERROR -> "Busfehler";
+            case PARSE_ERROR -> "nicht auswertbar";
+            case VALUE -> "Wert";
+        };
     }
 
     private void append(String s) {

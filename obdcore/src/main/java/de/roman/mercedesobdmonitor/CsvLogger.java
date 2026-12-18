@@ -61,11 +61,21 @@ public final class CsvLogger {
     }
 
     public void record(long epochMs, ObdPid pid, double value, long latencyMs, String raw) {
-        String ts;
+        append(CsvLogWriter.formatRow(timestamp(epochMs), pid, value, latencyMs, raw), epochMs);
+    }
+
+    /** Ereigniszeile ({@link CsvLogWriter#formatEvent}); key -1 = Ereignis der Verbindung. */
+    public void recordEvent(long epochMs, int key, String label, long latencyMs, String note) {
+        append(CsvLogWriter.formatEvent(timestamp(epochMs), key, label, latencyMs, note), epochMs);
+    }
+
+    private String timestamp(long epochMs) {
         synchronized (this) {
-            ts = timestampFormat.format(new Date(epochMs));
+            return timestampFormat.format(new Date(epochMs));
         }
-        String row = CsvLogWriter.formatRow(ts, pid, value, latencyMs, raw);
+    }
+
+    private void append(String row, long epochMs) {
         switch (writer.append(row, epochMs, monotonicMs.getAsLong())) {
             case STARTED -> notice.post("CSV-Log: " + writer.currentFile());
             case LIMIT_REACHED -> notice.post("CSV-Log hat " + (MAX_BYTES / (1024 * 1024))

@@ -184,4 +184,14 @@ public class CsvLogWriterTest {
                 CsvLogWriter.formatRow("2026-10-09 21:30:00.000", rpm, 750.25, 42, "41 0C 0B B9"));
         assertEquals("\"a\"\"b c\"", CsvLogWriter.formatRow("x", rpm, 0, 0, "a\"b\nc").split(";")[6]);
     }
+
+    /** Ereigniszeile: value leer, raw mit „#“; Verbindungsereignis ohne PID. */
+    @Test public void eventRowFormat() {
+        assertEquals("\"2026-12-18 16:42:22.788\";05;\"Kühlmittel\";;\"\";3301;\"#Timeout, Prompt resynchronisiert\"",
+                CsvLogWriter.formatEvent("2026-12-18 16:42:22.788", 0x05, "Kühlmittel", 3301,
+                        "Timeout, Prompt resynchronisiert"));
+        assertEquals("\"t\";;\"Verbindung\";;\"\";0;\"#unterbrochen\"",
+                CsvLogWriter.formatEvent("t", -1, "Verbindung", 0, "unterbrochen"));
+        assertEquals("1301", CsvLogWriter.formatEvent("t", 0x1301, "ATF", 0, "x").split(";")[1]);
+    }
 }

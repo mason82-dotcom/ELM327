@@ -222,4 +222,54 @@ public class ObdSessionConnectTest {
             dir.delete();
         }
     }
+
+    /**
+     * Log 18.12.2026: Lücken bis 15 s ohne Erklärung, weil das CSV nur gültige Werte enthielt. Jetzt stehen NO DATA und
+     * Zeitüberschreitung als Ereigniszeilen (value leer, raw „#…“) im Log, mit der verstrichenen Zeit.
+     */
+    @Test
+    public void failedPollsAreLoggedAsEventRows() throws Exception {
+        final java.io.File dir = java.nio.file.Files.createTempDirectory("obd-log").toFile();
+        SessionHost env = new SessionHost() {
+            @Override public android.net.ConnectivityManager connectivity() { return null; }
+            @Override public java.io.File logDirectory() { return dir; }
+            @Override public java.io.File filesDir() { return dir; }
+        };
+        java.util.concurrent.atomic.AtomicInteger speedPolls = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            fake.answers = cmd -> {
+                if (cmd.equals("0100")) return "41 00 00 08 00 00";   // nur PID 0D
+                if (!cmd.equals("010D")) return answer(cmd);
+                return switch (speedPolls.incrementAndGet()) {
+                    case 1 -> "@delay=1000;7E803410D14";   // erste Anfrage: lange Frist, gültig (20 km/h)
+                    case 2 -> "NO DATA";
+                    case 3 -> "@delay=2500;7E803410D1E";   // Zeitüberschreitung (Frist 1,8 s)
+                    default -> "7E803410D32";              // danach 50 km/h
+                };
+            };
+            assertTrue(session.startForTest(env, "127.0.0.1", fake.port(),
+                    ElmLink.Tcp.opener("127.0.0.1", fake.port(), null)));
+            await("Messwert nach der Zeitüberschreitung", () -> ui.speedSamples.contains(50.0));
+            session.disconnect();
+
+            java.io.File[] logs = dir.listFiles((d, n) -> n.startsWith("Mercedes_OBD2_Monitor_") && n.endsWith(".csv"));
+            assertTrue("eine CSV-Datei erwartet", logs != null && logs.length == 1);
+            List<String> lines = java.nio.file.Files.readAllLines(logs[0].toPath(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue("NO DATA als Ereignis: " + lines, lines.stream().anyMatch(
+                    l -> l.contains(";0D;\"Geschwindigkeit\";;\"\";") && l.endsWith("\"#NO DATA NO DATA\"")));
+            String timeout = lines.stream().filter(l -> l.contains(";0D;") && l.contains("\"#Timeout")).findFirst()
+                    .orElseThrow(() -> new AssertionError("Timeout als Ereignis fehlt: " + lines));
+            long ms = Long.parseLong(timeout.split(";")[5]);
+            assertTrue("Dauer mit Frist: " + ms, ms >= 1_800);
+            // Messwerte bleiben unverändert; der Import zählt Ereignisse nicht als kaputte Zeilen
+            LogReplay.Result r = LogReplay.read(java.nio.file.Files.newBufferedReader(logs[0].toPath()),
+                    java.time.ZoneId.of("Europe/Berlin"));
+            assertEquals(0, r.skippedRows);
+            assertTrue(r.eventRows >= 2);
+        } finally {
+            java.io.File[] all = dir.listFiles();
+            if (all != null) for (java.io.File f : all) f.delete();
+            dir.delete();
+        }
+    }
 }

@@ -94,6 +94,9 @@ Danach **TEILEN**: ein Text mit Checkliste und allen Ergebnissen samt Rohantwort
 - Konsole mit allen Rohantworten, ELM327-Terminal (nur freigegebene Befehle), Statistik zu Antwortzeit und Fehlern.
 - CSV-Log im App-Speicher (bis 200 MB je Datei, die letzten 20 bleiben); **CSV exportieren** nach
   Downloads/MercedesOBD2Monitor, **Neues Log**, **Log importieren** für Trim-Verlauf und Fahrtenbuch.
+  Neben den Messwerten stehen Ereigniszeilen im Log (Spalte `value` leer, `raw` beginnt mit `#`): Zeitüberschreitung,
+  NO DATA, Busfehler, Neuaufbau der Verbindung, Diagnosen und Terminalbefehle, die das Live-Polling pausieren, sowie
+  langsame Getriebe-Abfragen – jeweils mit der Dauer in `latency_ms`.
 
 ## Sicherheit: nur lesen
 

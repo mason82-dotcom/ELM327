@@ -217,6 +217,20 @@ public final class CsvLogWriter {
                 + String.format(Locale.US, "%.6f", value) + ";" + csv(pid.unit) + ";" + latencyMs + ";" + csv(raw);
     }
 
+    /** Spalte raw einer Ereigniszeile beginnt damit; Messwertzeilen tragen dort die Antwort des Adapters. */
+    public static final String EVENT_PREFIX = "#";
+
+    /**
+     * Ereigniszeile ohne Messwert: Spalte value leer, raw = {@code #} + Text. Hält fest, was zwischen zwei Messwerten
+     * geschah (Zeitüberschreitung, NO DATA, Neuaufbau, Diagnose), damit Lücken im Log erklärbar sind (Log 18.12.2026).
+     * @param key PID bzw. Schlüssel, oder -1 für ein Ereignis der Verbindung (Spalte pid bleibt leer)
+     */
+    public static String formatEvent(String timestamp, int key, String label, long latencyMs, String note) {
+        String pid = key < 0 ? "" : String.format(Locale.US, "%02X", key);
+        return csv(timestamp) + ";" + pid + ";" + csv(label) + ";;" + csv("") + ";" + latencyMs + ";"
+                + csv(EVENT_PREFIX + note);
+    }
+
     private static String csv(String value) {
         if (value == null) return "";
         return "\"" + value.replace("\"", "\"\"").replace("\r", " ").replace("\n", " ") + "\"";
